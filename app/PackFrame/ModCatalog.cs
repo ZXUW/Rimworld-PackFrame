@@ -459,7 +459,6 @@ public static class ModCatalog
                 existing.IsDuplicate = true;
                 if (SourceRank(mod.Source) < SourceRank(existing.Source))
                 {
-                    mod.IsDuplicate = true;
                     mods[mod.PackageId] = mod;
                 }
                 continue;

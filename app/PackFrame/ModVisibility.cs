@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace PackFrame;
 
@@ -23,5 +25,15 @@ internal static class ModVisibility
         }
 
         return !mod.IsProfileMods || sameProfile;
+    }
+
+    // Package ids that appear more than once among the copies an instance can use.
+    internal static HashSet<string> DuplicateIds(IEnumerable<ModInfo> visible)
+    {
+        return visible
+            .GroupBy(mod => mod.PackageId, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }

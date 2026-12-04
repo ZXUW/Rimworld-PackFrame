@@ -203,6 +203,17 @@ try
         "disabled mods move to the end of the saved inactive order");
     Check(ModListOperations.OrderBySavedPosition(new[] { inactiveC, inactiveA }, refreshedInactiveOrder)
         .Select(mod => mod.PackageId).SequenceEqual(new[] { "alpha", "gamma" }), "unsorted mode follows saved instance order");
+    Check(ModVisibility.DuplicateIds(new[]
+            {
+                inactiveA with { PackageId = "robtrg.hotels", Source = ModSource.Workshop },
+                inactiveB with { PackageId = "robtrg.hotels", Source = ModSource.Local, IsProfileMods = true }
+            })
+            .SetEquals(new[] { "robtrg.hotels" }) &&
+          ModVisibility.DuplicateIds(new[]
+            {
+                inactiveA with { PackageId = "robtrg.hotels", Source = ModSource.Workshop }
+            }).Count == 0,
+        "an id counts as duplicate only when the instance can see more than one copy");
     Check(ModListOperations.OrderBySavedPosition(new[] { inactiveC, inactiveA }, refreshedInactiveOrder, reversed: true)
         .Select(mod => mod.PackageId).SequenceEqual(new[] { "gamma", "alpha" }),
         "descending manual mode shows the saved order reversed without rewriting it");

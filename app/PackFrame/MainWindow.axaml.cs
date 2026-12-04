@@ -3244,14 +3244,6 @@ public partial class MainWindow : Window
         {
             mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
         }
-        foreach (var mod in active1)
-        {
-            mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
-        }
-        foreach (var mod in active2)
-        {
-            mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
-        }
 
         var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var targetIndex = _lastEnableColumn == 1 ? index1 : index2;
@@ -3279,6 +3271,14 @@ public partial class MainWindow : Window
         if (!_config.InactiveCategoryMode) inactive = SortInactive(inactive);
         active1 = PrepareSearchList(active1, _activeSearch1);
         active2 = PrepareSearchList(active2, _activeSearch2);
+        // Duplicates are per instance: copies another profile owns do not count here.
+        inactive = ApplyDuplicateFlags(inactive, DuplicateIdsFor(targetInstance));
+        active1 = ApplyDuplicateFlags(active1, DuplicateIdsFor(instance1));
+        active2 = ApplyDuplicateFlags(active2, DuplicateIdsFor(instance2));
+        // Badge tooltips embed the per-instance badges, so they follow the flags above.
+        foreach (var mod in inactive) mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
+        foreach (var mod in active1) mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
+        foreach (var mod in active2) mod.BadgeTooltip = BuildBadgeTooltip(mod, language, _gameVersion);
         var inactiveForSummary = inactive;
         var active1ForSummary = active1;
         var active2ForSummary = active2;
@@ -4540,6 +4540,19 @@ public partial class MainWindow : Window
             .ToList();
     }
 
+    // Duplicates are per instance: only copies that instance can actually use count.
+    private HashSet<string> DuplicateIdsFor(ManagedInstance? instance) =>
+        ModVisibility.DuplicateIds(_allMods.Where(mod => ModVisibility.IsVisible(mod, instance)));
+
+    private static List<ModInfo> ApplyDuplicateFlags(
+        IEnumerable<ModInfo> rows,
+        HashSet<string> duplicateIds) =>
+        rows.Select(mod =>
+        {
+            var duplicate = duplicateIds.Contains(mod.PackageId);
+            return mod.IsDuplicate == duplicate ? mod : mod with { IsDuplicate = duplicate };
+        }).ToList();
+
     private ManagedInstance? GetInstanceAt(int index)
     {
         return index >= 0 && index < _instances.Count ? _instances[index] : null;
@@ -4555,11 +4568,43 @@ public partial class MainWindow : Window
 
     private List<ModInfo> UnavailableForInstance(DragPayload payload, ManagedInstance instance)
     {
+        var activeIds = instance.IsScratch ? _scratchActiveIds : instance.ActivePackageIds;
+        var officialMods = Path.Combine(_config.GamePath ?? string.Empty, "Mods");
         return payload.Mods
-            .Where(mod =>
-                !_modsByPackage.TryGetValue(mod.PackageId, out var candidates) ||
-                !candidates.Any(candidate => ModVisibility.IsVisible(candidate, instance)))
+            .Where(mod => !CanTargetInstanceUse(mod, instance, activeIds, officialMods))
             .ToList();
+    }
+
+    // Local mods stay inside their own profile, unless the target can already use them:
+    // it has the same package id in its list, has its own copy, or the folder also lives
+    // in the game's Mods directory.
+    private bool CanTargetInstanceUse(
+        ModInfo mod,
+        ManagedInstance instance,
+        IReadOnlyList<string> activeIds,
+        string officialMods)
+    {
+        if (_modsByPackage.TryGetValue(mod.PackageId, out var candidates) &&
+            candidates.Any(candidate => ModVisibility.IsVisible(candidate, instance)))
+        {
+            return true;
+        }
+
+        if (activeIds.Any(id => string.Equals(id, mod.PackageId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (mod.Source == ModSource.Local && !string.IsNullOrWhiteSpace(_config.GamePath))
+        {
+            var folder = Path.GetFileName(mod.Path);
+            if (!string.IsNullOrWhiteSpace(folder) && Directory.Exists(Path.Combine(officialMods, folder)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string DescribeMods(IReadOnlyList<ModInfo> mods)
