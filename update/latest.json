@@ -1,9 +1,9 @@
 [
   {
     "Name": "Rimworld.PackFrame-Window64.zip",
-    "Size": 23056483,
-    "Sha256": "96259f02ab42e339d6ba658288c972ada535f0900fa8aebec93278f38c4ff7d0",
-    "Version": "1.1.6",
-    "Commit": "b7d8c0b809f3066d8d6b67ac04bd4a82863ab846"
+    "Size": 23058734,
+    "Sha256": "6e8b89f23c4905cf8ee8bddd0c23b9081cbe884f37f643e0a88bbe2b87ae2843",
+    "Version": "1.1.7",
+    "Commit": "747d75a331602da446426662a9f4a2647aaebc53"
   }
 ]
