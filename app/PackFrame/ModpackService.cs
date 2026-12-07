@@ -517,9 +517,6 @@ public static class ModpackService
             }
             catch (Exception exception) when (ShouldSkip(exception))
             {
-                var probe = archiveUri is null
-                    ? string.Empty
-                    : Environment.NewLine + await ProbeHostAsync(archiveUri, cancellationToken);
                 RecordSkipped(
                     OperationText.Choose(
                         language,
@@ -528,9 +525,7 @@ public static class ModpackService
                         "下載本機模組壓縮包",
                         "ローカル MOD アーカイブのダウンロード"
                     ),
-                    probe.Length == 0
-                        ? exception
-                        : new Exception(exception.Message + probe, exception)
+                    exception
                 );
             }
 
@@ -2176,34 +2171,6 @@ public static class ModpackService
         }
 
         ReportSevenZip(string.Empty, true);
-    }
-
-    // "Ping" for the archive host: a raw TCP connect says whether the network or
-    // the proxy refused, which is what the download timeout hides.
-    internal static async Task<string> ProbeHostAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        const int timeoutSeconds = 3;
-        var stopwatch = Stopwatch.StartNew();
-        try
-        {
-            using var client = new System.Net.Sockets.TcpClient();
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-            await client.ConnectAsync(uri.Host, uri.Port, limit.Token);
-            stopwatch.Stop();
-            return $"网络检测：TCP {uri.Host}:{uri.Port} 连接成功，{stopwatch.ElapsedMilliseconds} ms";
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return $"网络检测：TCP {uri.Host}:{uri.Port} 超时（{timeoutSeconds} 秒无响应）";
-        }
-        catch (Exception exception)
-        {
-            var code = exception is System.Net.Sockets.SocketException socket
-                ? $"（{socket.SocketErrorCode}）"
-                : string.Empty;
-            return $"网络检测：TCP {uri.Host}:{uri.Port} 失败{code}：{exception.Message}";
-        }
     }
 
     private static string GetArchiveDestination(string root, string prefix, string key)
