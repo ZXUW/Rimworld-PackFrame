@@ -70,7 +70,7 @@ internal static class ModpackInstanceInstaller
             var full = Path.GetFullPath(path);
             var parent = Path.GetDirectoryName(full)!;
             if (!Path.GetFileName(full).Equals(name, comparison) ||
-                !string.Equals(Path.GetDirectoryName(parent), runtime, comparison) ||
+                 !string.Equals(Path.GetDirectoryName(parent), runtime, comparison) ||
                 !Path.GetFileName(parent).StartsWith("install-", StringComparison.Ordinal) ||
                 (staging is not null && !staging.Equals(parent, comparison)))
                 throw new IOException("Invalid install staging path: " + path);

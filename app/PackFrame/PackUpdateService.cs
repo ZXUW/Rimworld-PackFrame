@@ -261,10 +261,15 @@ internal static class PackUpdateService
     private static void ValidateIdentity(ManagedInstance instance, ModpackInstallResult result)
     {
         instance.EnsureHealthy();
-        if (instance.IsOfficial || instance.IsScratch || instance.Metadata?.PackId != result.Id ||
-            instance.Metadata?.PackSource != result.PackSource || string.IsNullOrWhiteSpace(result.Id) ||
-            string.IsNullOrWhiteSpace(result.PackSource)) throw new IOException("Pack identity does not match this instance.");
-        if (result.Revision is null || result.Revision <= 0 || result.Revision <= instance.Metadata!.InstalledRevision)
+        if (instance.IsOfficial || instance.IsScratch || string.IsNullOrWhiteSpace(result.Id) ||
+            string.IsNullOrWhiteSpace(result.PackSource)) throw new IOException("Pack cannot be applied to this instance.");
+        var boundPackId = instance.Metadata?.PackId;
+        if (!string.IsNullOrWhiteSpace(boundPackId) &&
+            (!string.Equals(boundPackId, result.Id, StringComparison.Ordinal) ||
+             !string.Equals(instance.Metadata?.PackSource, result.PackSource, StringComparison.Ordinal)))
+            throw new IOException("This instance is linked to a different pack.");
+        if (result.Revision is null || result.Revision <= 0 ||
+            (instance.Metadata?.InstalledRevision is { } installedRevision && result.Revision <= installedRevision))
             throw new IOException("No newer pack revision is available.");
     }
 

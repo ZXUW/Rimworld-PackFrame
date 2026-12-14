@@ -46,6 +46,25 @@ internal static class SteamCmdClient
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    internal static void DeleteWorkshopProgress(string packRoot, IEnumerable<string> workshopIds)
+    {
+        var steamCmd = Find(packRoot);
+        if (steamCmd is null) return;
+        var steamCmdRoot = Path.GetDirectoryName(steamCmd);
+        if (string.IsNullOrWhiteSpace(steamCmdRoot)) return;
+        var workshopRoot = Path.Combine(steamCmdRoot, "steamapps", "workshop");
+        foreach (var value in workshopIds)
+        {
+            if (!ulong.TryParse(value, out var id)) continue;
+            var name = id.ToString();
+            foreach (var folder in new[] { "content", "downloads", "temp" })
+            {
+                var path = Path.Combine(workshopRoot, folder, RimWorldAppId.ToString(), name);
+                if (Directory.Exists(path)) FileTransactions.TryDeleteDirectory(path);
+            }
+        }
+    }
+
     public static async Task<string> EnsureAsync(
         string packRoot,
         Action<string>? status = null,
@@ -155,7 +174,8 @@ internal static class SteamCmdClient
         IReadOnlyList<ulong> workshopIds,
         Action<string>? status = null,
         CancellationToken cancellationToken = default, string? language = null,
-        List<string>? skippedFailures = null
+        List<string>? skippedFailures = null,
+        Action<string>? progressStatus = null
     )
     {
         if (workshopIds.Count == 0)
@@ -181,7 +201,7 @@ internal static class SteamCmdClient
         var pollTask = PollDownloadsAsync(
             cacheRoot,
             workshopIds,
-            status,
+            text => { status?.Invoke(text); progressStatus?.Invoke(text); },
             pollSource.Token, language
         );
         try

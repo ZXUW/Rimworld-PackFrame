@@ -127,7 +127,159 @@
 
                         <SelectableTextBlock x:Name="PackDescription"
                                              Foreground="{DynamicResource PrimaryTextBrush}"
-                                             TextWrapping="Wrap" />
+                                              TextWrapping="Wrap" />
+                        <StackPanel x:Name="InstallControls" Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="InstallButton"
+                                        Theme="{StaticResource FlatButton}"
+                                        MinHeight="54"
+                                        Padding="24,8"
+                                        Click="OnInstallClick" />
+                                <Button x:Name="SteamCmdButton"
+                                        Theme="{StaticResource FlatButton}"
+                                        MinHeight="54"
+                                        Padding="24,8"
+                                        Click="OnSteamCmdInstallClick" />
+                                <Button x:Name="AdvancedOptionsButton"
+                                        Theme="{StaticResource FlatButton}"
+                                        MinHeight="54"
+                                        Padding="24,8">
+                                    <Button.Flyout>
+                                        <Flyout Placement="Top">
+                                            <StackPanel Spacing="8" Width="280">
+                                                <Button x:Name="WorkshopOnlyButton"
+                                                        Theme="{StaticResource FlatButton}"
+                                                        MinHeight="54"
+                                                        HorizontalAlignment="Stretch"
+                                                        Padding="16,8"
+                                                        Click="OnWorkshopOnlyInstallClick" />
+                                                <Button x:Name="SteamCmdWorkshopOnlyButton"
+                                                        Theme="{StaticResource FlatButton}"
+                                                        MinHeight="54"
+                                                        HorizontalAlignment="Stretch"
+                                                        Padding="16,8"
+                                                        Click="OnSteamCmdWorkshopOnlyInstallClick" />
+                                                <Button x:Name="ApplyConfigButton"
+                                                        Theme="{StaticResource FlatButton}"
+                                                        MinHeight="54"
+                                                        HorizontalAlignment="Stretch"
+                                                        Padding="16,8"
+                                                        Click="OnApplyConfigClick" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel x:Name="InstallTargetPanel" Spacing="6" IsVisible="False">
+                                <TextBlock x:Name="InstallTargetLabel" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                <Grid ColumnDefinitions="Auto,Auto,*">
+                                    <ComboBox x:Name="InstallTargetBox" Width="260" MinHeight="34" Margin="0,0,8,0" />
+                                    <Button x:Name="StartInstallButton" Grid.Column="1"
+                                            Theme="{StaticResource FlatButton}" MinHeight="34"
+                                            Padding="18,4" Click="OnStartInstallClick" />
+                                    <TextBlock x:Name="InstallModeText" Grid.Column="2"
+                                               Margin="12,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </StackPanel>
+                            <Border x:Name="InstallFlowPanel" BorderBrush="{DynamicResource SecondaryBrush}"
+                                    BorderThickness="1" CornerRadius="4" Padding="10" IsVisible="False">
+                                <StackPanel Spacing="6">
+                                    <ItemsControl x:Name="InstallStepsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="local:ModpackInstallStepRow">
+                                                <Grid ColumnDefinitions="29,*,Auto" MinHeight="36">
+                                                    <Grid Grid.Column="0" Width="29" ClipToBounds="True">
+                                                        <Border Width="1" HorizontalAlignment="Center"
+                                                                VerticalAlignment="Top" Height="9"
+                                                                Background="{Binding ConnectorBrush}"
+                                                                IsVisible="{Binding ShowConnector}" />
+                                                        <Border Width="1" HorizontalAlignment="Center"
+                                                                VerticalAlignment="Top" Margin="0,27,0,0" Height="9"
+                                                                Background="{Binding BottomConnectorBrush}"
+                                                                IsVisible="{Binding ShowBottomConnector}" />
+                                                        <Border Width="19" Height="19" CornerRadius="10"
+                                                                BorderThickness="2" BorderBrush="{Binding NodeBorderBrush}"
+                                                                Background="{Binding NodeBrush}"
+                                                                VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                                        <Path Width="10" Height="7" Stretch="Fill"
+                                                              Data="M 0,3.5 L 3,6.5 L 10,0.5"
+                                                              Stroke="#FFFFFF" StrokeThickness="1.5"
+                                                              StrokeLineCap="Round" StrokeJoin="Round"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                              IsVisible="{Binding IsDone}" />
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                               FontWeight="{Binding TitleWeight}"
+                                                               VerticalAlignment="Center"
+                                                               Margin="4,0,8,0"
+                                                               Foreground="{Binding TitleBrush}" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding Detail}"
+                                                               FontSize="11" TextWrapping="Wrap"
+                                                               TextAlignment="Right" VerticalAlignment="Center"
+                                                               MaxWidth="520"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                                               IsVisible="{Binding HasDetail}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <ProgressBar x:Name="InstallProgressBar" Minimum="0" Maximum="100" Height="5" IsVisible="False" />
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock x:Name="InstallFlowStatus" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="ResumeDownloadButton" Classes="footerlink" FontSize="10"
+                                                    Padding="4,2" IsVisible="False" Click="OnResumeDownloadClick" />
+                                            <Button x:Name="ResumeTaskButton" Classes="footerlink" FontSize="10"
+                                                    Padding="4,2" IsVisible="False" Click="OnResumeSavedTaskClick" />
+                                            <Button x:Name="DeleteTaskButton" Classes="footerlink" FontSize="10"
+                                                    Padding="4,2" IsVisible="False" Click="OnDeleteTaskClick" />
+                                            <Button x:Name="OssFallbackButton" Classes="footerlink" FontSize="10"
+                                                    Padding="4,2" IsVisible="False" Click="OnUseOssClick" />
+                                            <Button x:Name="CancelOperationButton" Classes="footerlink" Content="Cancel"
+                                                    IsVisible="False" Click="OnCancelOperationClick" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <Border BorderBrush="{DynamicResource SecondaryBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="0,10,0,0">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="LinkLabel"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           FontWeight="SemiBold" />
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Border Classes="field"
+                                            MinHeight="32"
+                                            CornerRadius="0">
+                                        <TextBox x:Name="LinkBox"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 CornerRadius="0"
+                                                 VerticalContentAlignment="Center" />
+                                    </Border>
+                                    <Button x:Name="OpenWorkshopButton"
+                                            Grid.Column="1"
+                                            Theme="{StaticResource FlatButton}"
+                                            MinHeight="32"
+                                            MinWidth="120"
+                                            Padding="18,4"
+                                            Margin="8,0,0,0"
+                                            Click="OnOpenWorkshopClick" />
+                                </Grid>
+
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="UpdateVersionText" Foreground="{DynamicResource PrimaryTextBrush}" TextWrapping="Wrap" />
+                        <WrapPanel>
+                            <Button x:Name="CheckUpdateButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnCheckUpdateClick" />
+                            <Button x:Name="BindPackButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnBindPackClick" />
+                            <Button x:Name="RestoreUpdateButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnRestoreUpdateClick" />
+                        </WrapPanel>
                         <Border BorderBrush="{DynamicResource SecondaryBrush}"
                                 BorderThickness="0,1,0,0"
                                 Padding="0,10,0,0">
@@ -167,122 +319,29 @@
                                 </ItemsControl>
                             </StackPanel>
                         </Border>
-
-                        <Border BorderBrush="{DynamicResource SecondaryBrush}"
-                                BorderThickness="0,1,0,0"
-                                Padding="0,10,0,0">
-                            <StackPanel Spacing="6">
-                                <TextBlock x:Name="LinkLabel"
-                                           Foreground="{DynamicResource SecondaryTextBrush}"
-                                           FontWeight="SemiBold" />
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <Border Classes="field"
-                                            MinHeight="32"
-                                            CornerRadius="0">
-                                        <TextBox x:Name="LinkBox"
-                                                 Background="Transparent"
-                                                 BorderThickness="0"
-                                                 CornerRadius="0"
-                                                 VerticalContentAlignment="Center" />
-                                    </Border>
-                                    <Button x:Name="OpenWorkshopButton"
-                                            Grid.Column="1"
-                                            Theme="{StaticResource FlatButton}"
-                                            MinHeight="32"
-                                            MinWidth="120"
-                                            Padding="18,4"
-                                            Margin="8,0,0,0"
-                                            Click="OnOpenWorkshopClick" />
-                                </Grid>
-
-                            </StackPanel>
-                        </Border>
-
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="8"
-                                    Margin="0,2,0,0">
-                            <Button x:Name="InstallButton"
-                                    Theme="{StaticResource FlatButton}"
-                                    MinHeight="54"
-                                    Padding="24,8"
-                                    Click="OnInstallClick" />
-                            <Button x:Name="SteamCmdButton"
-                                    Theme="{StaticResource FlatButton}"
-                                    MinHeight="54"
-                                    Padding="24,8"
-                                    Click="OnSteamCmdInstallClick" />
-                            <Button x:Name="AdvancedOptionsButton"
-                                    Theme="{StaticResource FlatButton}"
-                                    MinHeight="54"
-                                    Padding="24,8">
-                                <Button.Flyout>
-                                    <Flyout Placement="Top">
-                                        <StackPanel Spacing="8" Width="280">
-                                            <Button x:Name="WorkshopOnlyButton"
-                                                    Theme="{StaticResource FlatButton}"
-                                                    MinHeight="54"
-                                                    HorizontalAlignment="Stretch"
-                                                    Padding="16,8"
-                                                    Click="OnWorkshopOnlyInstallClick" />
-                                            <Button x:Name="ApplyConfigButton"
-                                                    Theme="{StaticResource FlatButton}"
-                                                    MinHeight="54"
-                                                    HorizontalAlignment="Stretch"
-                                                    Padding="16,8"
-                                                    Click="OnApplyConfigClick" />
-                                        </StackPanel>
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
-                        </StackPanel>
-                        <TextBlock x:Name="UpdateVersionText" Foreground="{DynamicResource PrimaryTextBrush}" TextWrapping="Wrap" />
-                        <WrapPanel>
-                            <Button x:Name="CheckUpdateButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnCheckUpdateClick" />
-                            <Button x:Name="BindPackButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnBindPackClick" />
-                            <Button x:Name="RestoreUpdateButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnRestoreUpdateClick" />
-                        </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
 
         <Grid Grid.Row="3"
-              ColumnDefinitions="*,Auto,Auto"
+              ColumnDefinitions="*,Auto"
               Margin="0,10,0,0">
             <StackPanel Spacing="4" VerticalAlignment="Center">
                 <Grid ColumnDefinitions="*,Auto">
                     <TextBlock x:Name="StatusText"
+                               IsVisible="False"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                TextWrapping="Wrap"
                                VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1"
                                 Orientation="Horizontal"
                                 Margin="8,0,0,0">
-                        <Button x:Name="ResumeDownloadButton"
-                                Classes="footerlink"
-                                FontSize="10"
-                                Padding="4,2"
-                                IsVisible="False"
-                                Click="OnResumeDownloadClick" />
-                        <Button x:Name="OssFallbackButton"
-                                Classes="footerlink"
-                                FontSize="10"
-                                Padding="4,2"
-                                Margin="8,0,0,0"
-                                IsVisible="False"
-                                Click="OnUseOssClick" />
                     </StackPanel>
                 </Grid>
             </StackPanel>
-            <Button x:Name="CancelOperationButton"
-                    Grid.Column="1"
-                    Classes="footerlink"
-                    Content="Cancel"
-                    IsVisible="False"
-                    Margin="8,0,0,0"
-                    Click="OnCancelOperationClick" />
             <Button x:Name="CloseButton"
-                    Grid.Column="2"
+                    Grid.Column="1"
                     Theme="{StaticResource FlatButton}"
                     MinHeight="32"
                     Padding="24,6"

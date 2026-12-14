@@ -373,7 +373,7 @@ public static class ModpackService
         string modsRoot,
         string? workshopLink = null,
         bool useSteamCmd = false,
-        bool skipModsDownload = false,
+        bool skipLocalModsDownload = false,
         Action<string>? status = null,
         CancellationToken cancellationToken = default,
         string? language = null,
@@ -382,7 +382,10 @@ public static class ModpackService
         string? installedArchiveName = null,
         IReadOnlyDictionary<string, string>? recordedOverlays = null,
         bool continueOnStageFailure = false,
-        IEnumerable<string>? initialSkippedStages = null
+        IEnumerable<string>? initialSkippedStages = null,
+        ModpackInstallTask? installTask = null,
+        Action<string, string>? stepChanged = null,
+        bool skipWorkshopDownload = false
     )
     {
         if (string.IsNullOrWhiteSpace(game.GamePath))
@@ -401,20 +404,127 @@ public static class ModpackService
         bool ShouldSkip(Exception exception) =>
             continueOnStageFailure && !cancellationToken.IsCancellationRequested;
 
+        void ReportStep(string step, string statusText)
+        {
+            if (installTask is not null)
+            {
+                installTask.CurrentStep = step;
+                installTask.CurrentStatus = statusText;
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+            }
+            stepChanged?.Invoke(step, statusText);
+            status?.Invoke(statusText);
+        }
+
+        ReportStep("read-list", OperationText.Choose(
+            language,
+            $"Reading list: {pack.PackSource ?? "unknown source"}",
+            $"读取列表：{pack.PackSource ?? "来源未知"}",
+            $"讀取清單：{pack.PackSource ?? "來源未知"}",
+            $"リストを読み込み中: {pack.PackSource ?? "不明なソース"}"));
+        if (installTask is not null)
+        {
+            installTask.CompletedSteps = installTask.CompletedSteps.Append("read-list").Distinct().ToArray();
+            installTask.PackId = pack.Id ?? installTask.PackId;
+            installTask.Revision = pack.Revision;
+            installTask.PackSource = pack.PackSource;
+            installTask.UseSteamCmd = useSteamCmd;
+            installTask.SkipModsDownload = skipLocalModsDownload;
+            installTask.SkipWorkshopDownload = skipWorkshopDownload;
+            ModpackInstallTaskStore.Save(packRoot, installTask);
+        }
+        else
+        {
+            stepChanged?.Invoke("read-list", pack.PackSource ?? "unknown source");
+        }
+
         Directory.CreateDirectory(modsRoot);
         var modsArchiveExtracted = false;
         string? downloadedArchivePath = null;
         var downloadedOverlayPaths = new List<string>();
         var replacedModFolders = new List<string>();
         var appliedOverlays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var downloadCacheDirectory = Path.Combine(Path.GetDirectoryName(modsRoot)!, "downloads");
+        var packageIds = new List<string>();
+        var workshopIds = new List<ulong>();
+        var collectionIds = new List<ulong>();
+        var explicitWorkshopPackageIds = new Dictionary<ulong, string>();
+        var resolvedPackageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mods = pack.Mods ?? new List<ModpackMod>();
+        var githubCount = 0;
+        var localCount = 0;
+        var collectionId = ParseWorkshopId(pack.WorkshopCollectionId) ?? ParseWorkshopId(pack.WorkshopUrl);
+        var downloadCacheDirectory = installTask is null
+            ? Path.Combine(Path.GetDirectoryName(modsRoot)!, "downloads")
+            : Path.Combine(ModpackInstallTaskStore.GetDirectory(packRoot, pack.Id, pack.Revision), "downloads");
         var ossArchiveUri = ResolveModsArchiveUri(pack);
         var r2ArchiveUri = ResolveR2ArchiveUri(pack);
+        // Resolve and persist the collection membership before the large archive starts.
+        if (collectionId is not null && !skipWorkshopDownload)
+        {
+            try
+            {
+                var cached = installTask?.CollectionId == collectionId.Value.ToString()
+                    ? installTask.CollectionItems.Select(value => ulong.TryParse(value, out var id) ? id : 0).Where(id => id > 0).ToList()
+                    : null;
+                if (cached is not null && installTask!.CollectionIsCollection)
+                {
+                    AddUnique(collectionIds, collectionId.Value);
+                    foreach (var child in cached) AddUnique(workshopIds, child);
+                    installTask.CompletedSteps = installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                    ReportStep("download-workshop-collection", FormatCollectionResolved(language, cached.Count));
+                }
+                else if (cached is null)
+                {
+                    ReportStep("download-workshop-collection", OperationText.ResolveCollection(language));
+                    await AddWorkshopTargetAsync(collectionId.Value, workshopIds, collectionIds, cancellationToken);
+                    if (installTask is not null)
+                    {
+                        installTask.CollectionId = collectionId.Value.ToString();
+                        installTask.CollectionItems = workshopIds.Select(id => id.ToString()).ToArray();
+                        installTask.CollectionIsCollection = collectionIds.Contains(collectionId.Value);
+                        if (workshopIds.Count > 0)
+                            installTask.CompletedSteps = installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                        ModpackInstallTaskStore.Save(packRoot, installTask);
+                    }
+                    if (workshopIds.Count == 0)
+                        throw new InvalidDataException("Workshop collection response contained no valid items.");
+                    ReportStep("download-workshop-collection", FormatCollectionResolved(language, workshopIds.Count));
+                }
+            }
+            catch (Exception exception) when (ShouldSkip(exception))
+            {
+                RecordSkipped(OperationText.Choose(language,
+                    $"Resolve Steam Workshop collection ({collectionId.Value})",
+                    $"解析创意工坊合集（{collectionId.Value}）",
+                    $"解析創意工坊合集（{collectionId.Value}）",
+                    $"ワークショップコレクションの解析（{collectionId.Value}）"), exception);
+            }
+        }
         var useR2 = r2ArchiveUri is not null &&
             archiveDownloadControl?.PreferOss != true;
         var archiveUri = useR2 ? r2ArchiveUri : ossArchiveUri;
+        if (installTask is not null && archiveUri is not null)
+        {
+            var cachedArchivePath = installTask.ArchivePath ??
+                GetDownloadCachePath(archiveUri, pack.Revision, downloadCacheDirectory);
+            if (File.Exists(cachedArchivePath) &&
+                installTask.ArchiveExpectedBytes is > 0 &&
+                new FileInfo(cachedArchivePath).Length == installTask.ArchiveExpectedBytes.Value &&
+                installTask.CompletedSteps.Contains("extract-local-mods") == false)
+            {
+                Directory.CreateDirectory(modsRoot);
+                await Task.Run(() => ExtractModsArchive(cachedArchivePath, modsRoot, status, language, cancellationToken), cancellationToken);
+                modsArchiveExtracted = true;
+                downloadedArchivePath = cachedArchivePath;
+                installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Append("extract-local-mods").Distinct().ToArray();
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+                ReportStep("extract-local-mods", OperationText.Choose(language,
+                    "Recovered and extracted downloaded archive.", "已恢复已下载压缩包并解压。", "已恢復已下載壓縮包並解壓。", "ダウンロード済みアーカイブを復元して展開しました。"));
+            }
+        }
         var archiveName = archiveUri is null ? null : ArchiveFileName(archiveUri);
-        var reuseBase = !skipModsDownload &&
+        var reuseBase = !skipLocalModsDownload &&
             archiveUri is not null &&
             !string.IsNullOrWhiteSpace(existingModsRoot) &&
             Directory.Exists(existingModsRoot) &&
@@ -426,15 +536,38 @@ public static class ModpackService
                 Directory.Delete(modsRoot, true);
             }
             Directory.CreateDirectory(modsRoot);
-            status?.Invoke(OperationText.ReuseBaseArchive(language));
+            ReportStep("download-local-archive", OperationText.ReuseBaseArchive(language));
+            if (installTask is not null)
+            {
+                installTask.CompletedSteps = installTask.CompletedSteps
+                    .Append("download-local-archive").Append("extract-local-mods").Distinct().ToArray();
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+            }
         }
-        else if (!skipModsDownload && archiveUri is not null)
+        else if (!skipLocalModsDownload && archiveUri is not null && !modsArchiveExtracted)
         {
-            var archivePath = GetDownloadCachePath(archiveUri, pack.Revision, downloadCacheDirectory);
+            var archivePath = installTask is not null && string.Equals(installTask.ArchiveUri, archiveUri.AbsoluteUri, StringComparison.Ordinal)
+                ? installTask.ArchivePath ?? GetDownloadCachePath(archiveUri, pack.Revision, downloadCacheDirectory)
+                : GetDownloadCachePath(archiveUri, pack.Revision, downloadCacheDirectory);
+            if (installTask is not null)
+            {
+                installTask.ArchiveUri = archiveUri.AbsoluteUri;
+                installTask.ArchivePath = archivePath;
+                installTask.ArchiveExpectedBytes = null;
+                installTask.ArchiveBytes = File.Exists(archivePath) ? new FileInfo(archivePath).Length : 0;
+                installTask.ArchiveETag = TryReadText(archivePath + ".meta");
+            if (installTask.ArchiveExpectedBytes is null)
+                installTask.ArchiveExpectedBytes = await TryGetRemoteLengthAsync(archiveUri, cancellationToken);
+            if (installTask.ArchiveExpectedBytes is > 0 && installTask.ArchiveBytes == installTask.ArchiveExpectedBytes)
+                installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Distinct().ToArray();
+            else
+                installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "download-local-archive").ToArray();
+                ReportStep("download-local-archive", OperationText.Download(language));
+            }
             var archiveDownloaded = false;
             try
             {
-                status?.Invoke(OperationText.Download(language));
+                if (installTask is null) status?.Invoke(OperationText.Download(language));
                 if (useR2)
                 {
                     using var linked = archiveDownloadControl is null
@@ -450,7 +583,23 @@ public static class ModpackService
                             archivePath,
                             status,
                             linked?.Token ?? cancellationToken,
-                            language
+                            language,
+                            downloadProgress: installTask is null ? null : (bytes, expected, etag) =>
+                            {
+                installTask.ArchiveBytes = bytes;
+                installTask.ArchiveExpectedBytes = expected;
+                installTask.ArchiveETag = etag;
+                installTask.CurrentStep = "download-local-archive";
+                installTask.CurrentStatus = expected is > 0
+                    ? $"{FormatBytes(bytes)} / {FormatBytes(expected.Value)} ({bytes * 100d / expected.Value:0.0}%)"
+                    : FormatBytes(bytes);
+                if (expected is > 0 && bytes == expected)
+                    installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Distinct().ToArray();
+                else
+                    installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "download-local-archive").ToArray();
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+                            },
+                            progressStatus: text => ReportStep("download-local-archive", text)
                         );
                     }
                     catch (OperationCanceledException) when (
@@ -470,12 +619,30 @@ public static class ModpackService
                             pack.Revision,
                             downloadCacheDirectory
                         );
+                        if (installTask is not null)
+                        {
+                            installTask.ArchiveUri = ossArchiveUri.AbsoluteUri;
+                            installTask.ArchivePath = archivePath;
+                            ModpackInstallTaskStore.Save(packRoot, installTask);
+                        }
                         await DownloadAsync(
                             ossArchiveUri,
                             archivePath,
                             status,
                             cancellationToken,
-                            language
+                            language,
+                            downloadProgress: installTask is null ? null : (bytes, expected, etag) =>
+                            {
+                                installTask.ArchiveBytes = bytes;
+                installTask.ArchiveExpectedBytes = expected;
+                installTask.ArchiveETag = etag;
+                if (expected is > 0 && bytes == expected)
+                    installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Distinct().ToArray();
+                else
+                    installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "download-local-archive").ToArray();
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+                            },
+                            progressStatus: text => ReportStep("download-local-archive", text)
                         );
                     }
                     catch (Exception) when (
@@ -494,13 +661,28 @@ public static class ModpackService
                             pack.Revision,
                             downloadCacheDirectory
                         );
+                        if (installTask is not null)
+                        {
+                            installTask.ArchiveUri = ossArchiveUri.AbsoluteUri;
+                            installTask.ArchivePath = archivePath;
+                            ModpackInstallTaskStore.Save(packRoot, installTask);
+                        }
                         await DownloadAsync(
                             ossArchiveUri,
                             archivePath,
                             status,
                             cancellationToken,
-                            language
+                            language,
+                            downloadProgress: installTask is null ? null : (bytes, expected, etag) =>
+                            {
+                                installTask.ArchiveBytes = bytes;
+                                installTask.ArchiveExpectedBytes = expected;
+                                installTask.ArchiveETag = etag;
+                                ModpackInstallTaskStore.Save(packRoot, installTask);
+                            },
+                            progressStatus: installTask is null ? null : text => ReportStep("download-local-archive", text)
                         );
+                        archiveDownloaded = true;
                     }
                 }
                 else
@@ -510,7 +692,19 @@ public static class ModpackService
                         archivePath,
                         status,
                         cancellationToken,
-                        language
+                        language,
+                        downloadProgress: installTask is null ? null : (bytes, expected, etag) =>
+                        {
+                            installTask.ArchiveBytes = bytes;
+                            installTask.ArchiveExpectedBytes = expected;
+                            installTask.ArchiveETag = etag;
+                            if (expected is > 0 && bytes == expected)
+                                installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Distinct().ToArray();
+                            else
+                                installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "download-local-archive").ToArray();
+                            ModpackInstallTaskStore.Save(packRoot, installTask);
+                        },
+                        progressStatus: installTask is null ? null : text => ReportStep("download-local-archive", text)
                     );
                 }
                 archiveDownloaded = true;
@@ -527,24 +721,56 @@ public static class ModpackService
                     ),
                     exception
                 );
+                if (installTask is not null)
+                {
+                    installTask.CompletedSteps = installTask.CompletedSteps
+                        .Where(step => step != "download-local-archive" && step != "extract-local-mods")
+                        .ToArray();
+                    installTask.CurrentStep = "download-local-archive";
+                    installTask.CurrentStatus = exception.Message;
+                    installTask.ArchiveBytes = File.Exists(archivePath) ? new FileInfo(archivePath).Length : 0;
+                    installTask.ArchiveExpectedBytes = null;
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                }
             }
 
-            if (archiveDownloaded)
-            {
-                try
+                if (archiveDownloaded)
                 {
-                    status?.Invoke(OperationText.Extract(language));
+                    try
+                    {
+                    ReportStep("extract-local-mods", OperationText.Extract(language));
+                    Directory.CreateDirectory(modsRoot);
                     await Task.Run(
                         () => ExtractModsArchive(
                             archivePath,
                             modsRoot,
-                            status,
+                            text =>
+                            {
+                                if (installTask is not null)
+                                {
+                                    installTask.CurrentStep = "extract-local-mods";
+                                    installTask.CurrentStatus = text;
+                                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                                }
+                                stepChanged?.Invoke("extract-local-mods", text);
+                                status?.Invoke(text);
+                            },
                             language,
                             cancellationToken
                         ),
                         cancellationToken
                     );
-                    status?.Invoke(OperationText.Install(language));
+                        status?.Invoke(OperationText.Install(language));
+                if (installTask is not null)
+                {
+                    installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-archive").Append("extract-local-mods").Distinct().ToArray();
+                    installTask.CurrentStep = "extract-local-mods";
+                    installTask.CurrentStatus = OperationText.Choose(language,
+                        "Extraction complete.", "本地模组解压完成。", "本機模組解壓完成。", "ローカル MOD の展開が完了しました。");
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                }
+                ReportStep("extract-local-mods", OperationText.Choose(language,
+                    "Extraction complete.", "本地模组解压完成。", "本機模組解壓完成。", "ローカル MOD の展開が完了しました。"));
                     downloadedArchivePath = archivePath;
                     modsArchiveExtracted = true;
                 }
@@ -552,6 +778,13 @@ public static class ModpackService
                 {
                     TryDeleteDirectory(modsRoot);
                     Directory.CreateDirectory(modsRoot);
+                    if (installTask is not null)
+                    {
+                        installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "extract-local-mods").ToArray();
+                        installTask.CurrentStep = "extract-local-mods";
+                        installTask.CurrentStatus = exception.Message;
+                        ModpackInstallTaskStore.Save(packRoot, installTask);
+                    }
                     RecordSkipped(
                         OperationText.Choose(
                             language,
@@ -566,8 +799,11 @@ public static class ModpackService
             }
         }
 
-        if (!skipModsDownload && (modsArchiveExtracted || reuseBase || continueOnStageFailure))
+        if (!skipLocalModsDownload && (modsArchiveExtracted || reuseBase || continueOnStageFailure))
         {
+            if (pack.Mods?.Any(mod => mod.Source == "local" && !string.IsNullOrWhiteSpace(mod.DownloadUrl)) == true)
+                ReportStep("download-local-overlays", OperationText.Choose(language,
+                    "Downloading local mod updates...", "正在下载本地模组更新包……", "正在下載本機模組更新包……", "ローカル MOD 更新をダウンロード中…"));
             var overlaySourceRoot = reuseBase ? existingModsRoot! : modsRoot;
             try
             {
@@ -584,9 +820,15 @@ public static class ModpackService
                     status,
                     language,
                     cancellationToken,
-                    continueOnStageFailure ? skippedStages : null
+                    continueOnStageFailure ? skippedStages : null,
+                    installTask is null ? null : text => ReportStep("download-local-overlays", text)
                 );
                 appliedOverlays = applied;
+                if (installTask is not null && pack.Mods?.Any(mod => mod.Source == "local" && !string.IsNullOrWhiteSpace(mod.DownloadUrl)) == true)
+                {
+                    installTask.CompletedSteps = installTask.CompletedSteps.Append("download-local-overlays").Distinct().ToArray();
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                }
             }
             catch (Exception exception) when (ShouldSkip(exception))
             {
@@ -611,25 +853,56 @@ public static class ModpackService
             !string.IsNullOrWhiteSpace(pack.ConfigBaseUrl))
         {
             var candidateConfigPath = Path.Combine(stagingRoot, "Config");
+            if (installTask is not null && Directory.Exists(candidateConfigPath) &&
+                pack.ConfigFiles.All(file => File.Exists(Path.Combine(candidateConfigPath, Path.GetFileName(file)))) &&
+                pack.ConfigFiles.All(file => IsValidConfigFile(Path.Combine(candidateConfigPath, Path.GetFileName(file)), file)))
+            {
+                appliedConfigFiles = pack.ConfigFiles.Select(Path.GetFileName).Where(name => !string.IsNullOrWhiteSpace(name)).ToList()!;
+                configSourcePath = candidateConfigPath;
+                installTask!.CompletedConfigFiles = appliedConfigFiles.ToArray();
+                installTask.CompletedSteps = installTask.CompletedSteps.Append("download-config").Distinct().ToArray();
+                ModpackInstallTaskStore.Save(packRoot, installTask);
+            }
+            else
+            {
             try
             {
+                ReportStep("download-config", OperationText.Choose(language,
+                    "Downloading configuration files...", "正在下载配置文件……", "正在下載設定檔……", "設定ファイルをダウンロード中…"));
                 appliedConfigFiles = await DownloadConfigAsync(
                     pack,
                     candidateConfigPath,
                     status,
                     cancellationToken,
                     language,
-                    continueOnStageFailure ? skippedStages : null
+                    continueOnStageFailure ? skippedStages : null,
+                    installTask is null ? null : text => ReportStep("download-config", text),
+                    installTask is null ? null : Path.Combine(ModpackInstallTaskStore.GetDirectory(packRoot, pack.Id, pack.Revision), "config-download")
                 );
                 if (appliedConfigFiles.Count > 0)
                 {
                     configSourcePath = candidateConfigPath;
+                }
+                if (installTask is not null)
+                {
+                    installTask.CompletedConfigFiles = appliedConfigFiles.ToArray();
+                    if (appliedConfigFiles.Count == pack.ConfigFiles.Count)
+                        installTask.CompletedSteps = installTask.CompletedSteps.Append("download-config").Distinct().ToArray();
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
                 }
             }
             catch (Exception exception) when (ShouldSkip(exception))
             {
                 appliedConfigFiles.Clear();
                 TryDeleteDirectory(candidateConfigPath);
+                if (installTask is not null)
+                {
+                    installTask.CompletedConfigFiles = Array.Empty<string>();
+                    installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "download-config").ToArray();
+                    installTask.CurrentStep = "download-config";
+                    installTask.CurrentStatus = exception.Message;
+                    ModpackInstallTaskStore.Save(packRoot, installTask);
+                }
                 RecordSkipped(
                     OperationText.Choose(
                         language,
@@ -641,15 +914,8 @@ public static class ModpackService
                     exception
                 );
             }
+            }
         }
-
-        var packageIds = new List<string>();
-        var workshopIds = new List<ulong>();
-        var explicitWorkshopPackageIds = new Dictionary<ulong, string>();
-        var resolvedPackageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var mods = pack.Mods ?? new List<ModpackMod>();
-        var githubCount = 0;
-        var localCount = 0;
 
         foreach (var mod in mods.Where(item => item is not null))
         {
@@ -657,7 +923,7 @@ public static class ModpackService
             var packageId = NormalizePackageId(mod.PackageId);
             if (source == "github")
             {
-                if (skipModsDownload)
+                if (skipLocalModsDownload)
                 {
                     AddPackageId(packageId, Array.Empty<string>(), packageIds, resolvedPackageIds);
                     continue;
@@ -693,7 +959,7 @@ public static class ModpackService
             if (source == "local")
             {
                 localCount++;
-                if (skipModsDownload)
+                if (skipLocalModsDownload)
                 {
                     AddPackageId(packageId, Array.Empty<string>(), packageIds, resolvedPackageIds);
                     continue;
@@ -735,6 +1001,7 @@ public static class ModpackService
 
             if (source == "workshop")
             {
+                if (skipWorkshopDownload) continue;
                 var id = ParseWorkshopId(mod.WorkshopId) ??
                     ParseWorkshopId(mod.WorkshopUrl);
                 if (id is null)
@@ -786,37 +1053,7 @@ public static class ModpackService
             );
         }
 
-        var collectionIds = new List<ulong>();
-        var collectionId = ParseWorkshopId(pack.WorkshopCollectionId) ??
-            ParseWorkshopId(pack.WorkshopUrl);
-        if (collectionId is not null)
-        {
-            try
-            {
-                status?.Invoke(OperationText.ResolveCollection(language));
-                await AddWorkshopTargetAsync(
-                    collectionId.Value,
-                    workshopIds,
-                    collectionIds,
-                    cancellationToken
-                );
-            }
-            catch (Exception exception) when (ShouldSkip(exception))
-            {
-                RecordSkipped(
-                    OperationText.Choose(
-                        language,
-                        $"Resolve Steam Workshop collection ({collectionId.Value})",
-                        $"解析创意工坊合集（{collectionId.Value}）",
-                        $"解析創意工坊合集（{collectionId.Value}）",
-                        $"ワークショップコレクションの解析（{collectionId.Value}）"
-                    ),
-                    exception
-                );
-            }
-        }
-
-        var linkId = ParseWorkshopId(workshopLink);
+        var linkId = skipWorkshopDownload ? null : ParseWorkshopId(workshopLink);
         if (!string.IsNullOrWhiteSpace(workshopLink) && linkId is null)
         {
             var invalidLink = new InvalidOperationException("Workshop link is invalid.");
@@ -842,13 +1079,27 @@ public static class ModpackService
         {
             try
             {
-                status?.Invoke(OperationText.ResolveCollection(language));
-                await AddWorkshopTargetAsync(
-                    linkId.Value,
-                    workshopIds,
-                    collectionIds,
-                    cancellationToken
-                );
+                var collectionAlreadyResolved = collectionId == linkId &&
+                    (installTask?.CollectionId == linkId.Value.ToString() || collectionIds.Contains(linkId.Value));
+                if (!collectionAlreadyResolved)
+                    ReportStep("download-workshop-collection", OperationText.ResolveCollection(language));
+                if (!collectionAlreadyResolved)
+                {
+                    var before = workshopIds.Count;
+                    await AddWorkshopTargetAsync(linkId.Value, workshopIds, collectionIds, cancellationToken);
+                    var added = workshopIds.Count - before;
+                    if (installTask is not null && added > 0)
+                    {
+                        installTask.CollectionId = linkId.Value.ToString();
+                        installTask.CollectionItems = workshopIds.Select(id => id.ToString()).ToArray();
+                        installTask.CollectionIsCollection = collectionIds.Contains(linkId.Value);
+                        installTask.CompletedSteps = installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                        ModpackInstallTaskStore.Save(packRoot, installTask);
+                    }
+                    ReportStep("download-workshop-collection", FormatCollectionResolved(language, added));
+                }
+                if (workshopIds.Count == 0)
+                    throw new InvalidDataException("Workshop collection response contained no valid items.");
             }
             catch (Exception exception) when (ShouldSkip(exception))
             {
@@ -897,16 +1148,26 @@ public static class ModpackService
                     try
                     {
                         var steamCmdFailures = continueOnStageFailure ? new List<string>() : null;
+                        ReportStep("steamcmd-workshop", OperationText.Choose(language,
+                            "Downloading Workshop mods with SteamCMD...", "正在用 SteamCMD 下载创意工坊模组……", "正在用 SteamCMD 下載創意工坊模組……", "SteamCMD で Workshop MOD をダウンロード中…"));
                         await SteamCmdClient.DownloadWorkshopAsync(
                             steamCmd,
                             modsRoot,
                             workshopIds,
                             status,
                             cancellationToken, language,
-                            steamCmdFailures
+                            steamCmdFailures,
+                            text => ReportStep("steamcmd-workshop", text)
                         );
                         if (steamCmdFailures is { Count: > 0 })
                         {
+                            if (installTask is not null)
+                            {
+                                installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "steamcmd-workshop").ToArray();
+                                installTask.CurrentStep = "steamcmd-workshop";
+                                installTask.CurrentStatus = $"{steamCmdFailures.Count} item or batches failed";
+                                ModpackInstallTaskStore.Save(packRoot, installTask);
+                            }
                             var preview = string.Join(", ", steamCmdFailures.Take(5));
                             if (steamCmdFailures.Count > 5)
                             {
@@ -923,6 +1184,11 @@ public static class ModpackService
                                 ),
                                 preview
                             ));
+                        }
+                        else if (installTask is not null)
+                        {
+                            installTask.CompletedSteps = installTask.CompletedSteps.Append("steamcmd-workshop").Distinct().ToArray();
+                            ModpackInstallTaskStore.Save(packRoot, installTask);
                         }
                     }
                     catch (Exception exception) when (ShouldSkip(exception))
@@ -945,22 +1211,32 @@ public static class ModpackService
                 try
                 {
                     var gamePath = game.GamePath;
-                    var subscription = await Task.Run(() =>
+                    var subscription = await Task.Run(
+                        () => SteamWorkshopClient.SubscribeManyWithCount(gamePath, workshopIds),
+                        cancellationToken);
+                    if (!subscription.Success)
                     {
-                        var success = SteamWorkshopClient.SubscribeMany(
-                            gamePath,
-                            workshopIds,
-                            out var error
-                        );
-                        return (success, error);
-                    }, cancellationToken);
-                    if (!subscription.success)
-                    {
-                        throw new InvalidOperationException(subscription.error);
+                        throw new InvalidOperationException(subscription.Error);
                     }
+                    if (installTask is not null)
+                    {
+                        installTask.NewlySubscribedCount = subscription.NewlySubscribed;
+                        installTask.CompletedSteps = installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                        installTask.CurrentStep = "download-workshop-collection";
+                        installTask.CurrentStatus = FormatCollectionSubscribed(language, subscription.NewlySubscribed);
+                        ModpackInstallTaskStore.Save(packRoot, installTask);
+                    }
+                    ReportStep("download-workshop-collection", FormatCollectionSubscribed(language, subscription.NewlySubscribed));
                 }
                 catch (Exception exception) when (ShouldSkip(exception))
                 {
+                    if (installTask is not null)
+                    {
+                        installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "steamcmd-workshop").ToArray();
+                        installTask.CurrentStep = "steamcmd-workshop";
+                        installTask.CurrentStatus = exception.Message;
+                        ModpackInstallTaskStore.Save(packRoot, installTask);
+                    }
                     RecordSkipped(
                         OperationText.Choose(
                             language,
@@ -1017,14 +1293,38 @@ public static class ModpackService
                 .ToList();
         }
 
+        if (installTask is not null && useSteamCmd)
+        {
+            installTask.WorkshopItems = workshopIds.Select(id => id.ToString()).Distinct().ToArray();
+            ModpackInstallTaskStore.Save(packRoot, installTask);
+        }
+
+        ReportStep("check", OperationText.Choose(language,
+            $"Checked: {packageIds.Count} listed packages; {unresolvedWorkshopCount} Workshop items unresolved.",
+            $"检查完成：清单 {packageIds.Count} 个模组，创意工坊未解析 {unresolvedWorkshopCount} 项。",
+            $"檢查完成：清單 {packageIds.Count} 個模組，創意工坊未解析 {unresolvedWorkshopCount} 項。",
+            $"確認完了: リスト {packageIds.Count} 件、未解決の Workshop アイテム {unresolvedWorkshopCount} 件。"));
+        if (installTask is not null)
+        {
+            if (unresolvedWorkshopCount == 0)
+                installTask.CompletedSteps = installTask.CompletedSteps.Append("check").Distinct().ToArray();
+            else
+                installTask.CompletedSteps = installTask.CompletedSteps.Where(step => step != "check").ToArray();
+            ModpackInstallTaskStore.Save(packRoot, installTask);
+        }
+        else if (unresolvedWorkshopCount == 0)
+        {
+            stepChanged?.Invoke("check", $"{packageIds.Count} packages checked");
+        }
+
         if (downloadedArchivePath is not null)
         {
-            TryDeleteFile(downloadedArchivePath);
+            if (installTask is null) TryDeleteFile(downloadedArchivePath);
         }
 
         foreach (var overlayPath in downloadedOverlayPaths)
         {
-            TryDeleteFile(overlayPath);
+            if (installTask is null) TryDeleteFile(overlayPath);
         }
 
         var name = string.IsNullOrWhiteSpace(pack.Name)
@@ -1033,6 +1333,17 @@ public static class ModpackService
         var recordedArchiveName = reuseBase
             ? installedArchiveName ?? archiveName
             : (modsArchiveExtracted ? archiveName : null);
+        if (installTask is not null)
+        {
+            installTask.CurrentStep = "commit";
+            installTask.CurrentStatus = OperationText.Choose(language,
+                "Ready to create or overwrite the selected instance.",
+                "下载阶段完成，等待创建或覆盖所选实例。",
+                "下載階段完成，等待建立或覆蓋所選實例。",
+                "ダウンロード完了。選択したインスタンスの作成または上書きを待っています。");
+            ModpackInstallTaskStore.Save(packRoot, installTask);
+        }
+        ReportStep("commit", installTask?.CurrentStatus ?? "Ready to commit");
         return new ModpackInstallResult(
             name,
             packageIds,
@@ -1077,7 +1388,9 @@ public static class ModpackService
         Action<string>? status = null,
         CancellationToken cancellationToken = default,
         string? language = null,
-        List<string>? skippedStages = null
+        List<string>? skippedStages = null,
+        Action<string>? progressStatus = null,
+        string? persistentStagingDirectory = null
     )
     {
         if (string.IsNullOrWhiteSpace(configBaseUrl) || configFiles.Count == 0)
@@ -1086,7 +1399,7 @@ public static class ModpackService
         }
 
         var downloaded = new List<string>();
-        var staging = Path.Combine(Path.GetTempPath(), "packframe-config-" + Guid.NewGuid().ToString("N"));
+        var staging = persistentStagingDirectory ?? Path.Combine(Path.GetTempPath(), "packframe-config-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
         {
@@ -1099,9 +1412,18 @@ public static class ModpackService
                 {
                     if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
                         throw new InvalidDataException("Invalid config file name.");
-                    status?.Invoke(OperationText.Config(language, name));
+                    var configProgress = $"{OperationText.Config(language, name)} ({downloaded.Count + 1}/{configFiles.Count})";
+                    status?.Invoke(configProgress);
+                    progressStatus?.Invoke(configProgress);
                     var url = baseUrl + "/" + Uri.EscapeDataString(name);
                     var destination = Path.Combine(staging, name);
+                    if (File.Exists(destination) && IsValidConfigFile(destination, name))
+                    {
+                        downloaded.Add(name);
+                        progressStatus?.Invoke($"{name} ({downloaded.Count}/{configFiles.Count})");
+                        continue;
+                    }
+                    if (File.Exists(destination)) TryDeleteFile(destination);
                     await DownloadAsync(new Uri(url), destination, null, cancellationToken, resume: false);
                     if (Path.GetExtension(name).Equals(".xml", StringComparison.OrdinalIgnoreCase))
                     {
@@ -1145,7 +1467,42 @@ public static class ModpackService
             }
             return downloaded;
         }
-        finally { FileTransactions.TryDeleteDirectory(staging); }
+        finally
+        {
+            if (persistentStagingDirectory is null) FileTransactions.TryDeleteDirectory(staging);
+        }
+    }
+
+    private static string FormatCollectionSubscribed(string? language, int count) =>
+        OperationText.Choose(
+            language,
+            $"Subscribed; added {count} mods.",
+            $"已订阅，补充订阅 {count} 个模组。",
+            $"已訂閱，補充訂閱 {count} 個模組。",
+            $"購読済み。{count} 個の MOD を追加購読しました。");
+
+    private static string FormatCollectionResolved(string? language, int count) =>
+        OperationText.Choose(
+            language,
+            $"Collection resolved: {count} mods.",
+            $"已解析合集，共 {count} 个模组。",
+            $"已解析合集，共 {count} 個模組。",
+            $"コレクションを解析しました: {count} 個の MOD。");
+
+    private static bool IsValidConfigFile(string path, string name)
+    {
+        if (!Path.GetExtension(name).Equals(".xml", StringComparison.OrdinalIgnoreCase)) return new FileInfo(path).Length > 0;
+        try
+        {
+            var doc = XDocument.Load(path);
+            return !name.Equals("ModsConfig.xml", StringComparison.OrdinalIgnoreCase) ||
+                (doc.Root?.Name.LocalName == "ModsConfigData" &&
+                 doc.Root.Elements().Any(element => element.Name.LocalName == "activeMods"));
+        }
+        catch (Exception exception) when (exception is IOException or System.Xml.XmlException)
+        {
+            return false;
+        }
     }
 
     private static Task<List<string>> DownloadConfigAsync(
@@ -1154,11 +1511,13 @@ public static class ModpackService
         Action<string>? status,
         CancellationToken cancellationToken,
         string? language,
-        List<string>? skippedStages = null
+        List<string>? skippedStages = null,
+        Action<string>? progressStatus = null,
+        string? persistentStagingDirectory = null
     )
     {
         return DownloadConfigToAsync(pack.ConfigBaseUrl!, pack.ConfigFiles,
-            configRoot, status, cancellationToken, language, skippedStages);
+            configRoot, status, cancellationToken, language, skippedStages, progressStatus, persistentStagingDirectory);
     }
 
     public static ulong? ParseWorkshopId(string? value)
@@ -1575,7 +1934,8 @@ public static class ModpackService
         Action<string>? status,
         string? language,
         CancellationToken cancellationToken,
-        List<string>? skippedStages = null
+        List<string>? skippedStages = null,
+        Action<string>? overlayStatus = null
     )
     {
         var recorded = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1653,7 +2013,9 @@ public static class ModpackService
                     continue;
                 }
 
-                status?.Invoke(OperationText.DownloadOverlay(language, packageId));
+                var downloadingText = OperationText.DownloadOverlay(language, packageId);
+                status?.Invoke(downloadingText);
+                overlayStatus?.Invoke(downloadingText);
                 var overlayPath = GetDownloadCachePath(
                     overlayUri,
                     pack.Revision,
@@ -1664,7 +2026,8 @@ public static class ModpackService
                     overlayPath,
                     status,
                     cancellationToken,
-                    language
+                    language,
+                    progressStatus: overlayStatus
                 );
                 downloadedOverlayPaths.Add(overlayPath);
 
@@ -2099,11 +2462,16 @@ public static class ModpackService
                 cancellationToken.ThrowIfCancellationRequested();
                 var destination = GetArchiveDestination(root, prefix, entry.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                using (var input = entry.Open())
-                using (var output = File.Create(destination))
+                if (File.Exists(destination) && new FileInfo(destination).Length == entry.Length)
                 {
-                    input.CopyTo(output);
+                    completed++;
+                    bytesWritten += entry.Length;
+                    Report(entry.FullName);
+                    continue;
                 }
+
+                using (var input = entry.Open())
+                using (var output = File.Create(destination)) input.CopyTo(output);
 
                 completed++;
                 bytesWritten += entry.Length;
@@ -2159,18 +2527,56 @@ public static class ModpackService
 
             var destination = GetArchiveDestination(root, prefix, key);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            using (var input = reader.OpenEntryStream())
-            using (var output = File.Create(destination))
+            var expectedSize = Math.Max(0, entry.Size);
+            if (File.Exists(destination) && new FileInfo(destination).Length == expectedSize)
             {
-                input.CopyTo(output);
+                completed++;
+                bytesWritten += expectedSize;
+                ReportSevenZip(key);
+                continue;
             }
 
+            using (var input = reader.OpenEntryStream())
+            using (var output = File.Create(destination)) input.CopyTo(output);
+
             completed++;
-            bytesWritten += Math.Max(0, entry.Size);
+            bytesWritten += expectedSize;
             ReportSevenZip(key);
         }
 
         ReportSevenZip(string.Empty, true);
+    }
+
+    // Log window's connectivity test target: the Cloudflare bucket that stores the packs.
+    internal static readonly Uri CloudflareArchiveHost =
+        new("https://pub-3888178a2c7d45d58686f1e602e8ce0f.r2.dev/");
+
+    // "Ping" for the archive host: a raw TCP connect says whether the network or
+    // the proxy refused, which is what the download timeout hides.
+    internal static async Task<string> ProbeHostAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        const int timeoutSeconds = 3;
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            await client.ConnectAsync(uri.Host, uri.Port, limit.Token);
+            stopwatch.Stop();
+            return $"网络检测：TCP {uri.Host}:{uri.Port} 连接成功，{stopwatch.ElapsedMilliseconds} ms";
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return $"网络检测：TCP {uri.Host}:{uri.Port} 超时（{timeoutSeconds} 秒无响应）";
+        }
+        catch (Exception exception)
+        {
+            var code = exception is System.Net.Sockets.SocketException socket
+                ? $"（{socket.SocketErrorCode}）"
+                : string.Empty;
+            return $"网络检测：TCP {uri.Host}:{uri.Port} 失败{code}：{exception.Message}";
+        }
     }
 
     private static string GetArchiveDestination(string root, string prefix, string key)
@@ -2228,7 +2634,9 @@ public static class ModpackService
         Action<string>? status,
         CancellationToken cancellationToken,
         string? language = null,
-        bool resume = true
+        bool resume = true,
+        Action<long, long?, string?>? downloadProgress = null,
+        Action<string>? progressStatus = null
     )
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -2236,7 +2644,7 @@ public static class ModpackService
         {
             try
             {
-                await DownloadOnceAsync(uri, path, status, cancellationToken, language, resume);
+                await DownloadOnceAsync(uri, path, progressStatus ?? status, cancellationToken, language, resume, downloadProgress);
                 return;
             }
             catch (Exception exception) when (
@@ -2258,7 +2666,8 @@ public static class ModpackService
         Action<string>? status,
         CancellationToken cancellationToken,
         string? language,
-        bool resume
+        bool resume,
+        Action<long, long?, string?>? downloadProgress
     )
     {
         var metaPath = path + ".meta";
@@ -2268,16 +2677,17 @@ public static class ModpackService
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         if (existing > 0)
         {
-            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(
-                existing,
-                null
-            );
             var etag = TryReadText(metaPath);
-            if (!string.IsNullOrWhiteSpace(etag) &&
-                System.Net.Http.Headers.EntityTagHeaderValue.TryParse(etag, out var tag))
+            if (string.IsNullOrWhiteSpace(etag))
             {
-                request.Headers.IfRange =
-                    new System.Net.Http.Headers.RangeConditionHeaderValue(tag);
+                TryDelete(path);
+                existing = 0;
+            }
+            else
+            {
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+                if (System.Net.Http.Headers.EntityTagHeaderValue.TryParse(etag, out var tag))
+                    request.Headers.IfRange = new System.Net.Http.Headers.RangeConditionHeaderValue(tag);
             }
         }
 
@@ -2289,9 +2699,9 @@ public static class ModpackService
         if (existing > 0 &&
             response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
-            // Only trust the partial file when the server confirms the same length.
+            // Never infer completion when the server cannot confirm the exact size.
             var remoteLength = await TryGetRemoteLengthAsync(uri, cancellationToken);
-            if (remoteLength is null || remoteLength == existing)
+            if (remoteLength == existing)
             {
                 return;
             }
@@ -2302,9 +2712,16 @@ public static class ModpackService
         }
         response.EnsureSuccessStatusCode();
         var partial = response.StatusCode == HttpStatusCode.PartialContent;
+        if (partial && response.Content.Headers.ContentRange?.From != existing)
+        {
+            TryDelete(path);
+            TryDelete(metaPath);
+            throw new InvalidDataException("Server returned an unexpected download range.");
+        }
         if (existing > 0 && !partial)
         {
             existing = 0;
+            TryDelete(metaPath);
         }
 
         var contentRange = response.Content.Headers.ContentRange;
@@ -2320,12 +2737,26 @@ public static class ModpackService
             ? contentRange?.Length ??
               (existing + (response.Content.Headers.ContentLength ?? 0))
             : response.Content.Headers.ContentLength ?? 0;
+        if (totalLength <= 0)
+        {
+            var remoteLength = await TryGetRemoteLengthAsync(uri, cancellationToken);
+            if (remoteLength is > 0) totalLength = remoteLength.Value;
+        }
+        var append = partial && existing > 0;
+        var responseEtag = response.Headers.ETag?.ToString();
+        if (append && !string.IsNullOrWhiteSpace(responseEtag) &&
+            !string.Equals(TryReadText(metaPath), responseEtag, StringComparison.Ordinal))
+        {
+            TryDelete(path);
+            TryDelete(metaPath);
+            throw new IOException("Cached download ETag changed while resuming.");
+        }
+        if (!string.IsNullOrWhiteSpace(responseEtag)) TryWriteText(metaPath, responseEtag);
         if (totalLength > MaxDownloadBytes)
         {
             throw new InvalidOperationException("Downloaded file is too large.");
         }
 
-        var append = partial && existing > 0;
         await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
         await using var destination = new FileStream(
             path,
@@ -2336,6 +2767,7 @@ public static class ModpackService
         var stopwatch = Stopwatch.StartNew();
         var lastBytes = existing;
         var lastSeconds = 0d;
+        var lastTaskProgress = stopwatch.Elapsed;
         var buffer = new byte[81920];
         var total = existing;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -2365,6 +2797,13 @@ public static class ModpackService
 
             await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             var now = stopwatch.Elapsed.TotalSeconds;
+            if (downloadProgress is not null &&
+                (stopwatch.Elapsed - lastTaskProgress >= TimeSpan.FromMilliseconds(500) ||
+                 (totalLength > 0 && total == totalLength)))
+            {
+                downloadProgress(total, totalLength > 0 ? totalLength : null, responseEtag);
+                lastTaskProgress = stopwatch.Elapsed;
+            }
             if (now - lastSeconds >= 0.5 || total == totalLength)
             {
                 var speed = (total - lastBytes) / Math.Max(0.001, now - lastSeconds);
@@ -2377,11 +2816,8 @@ public static class ModpackService
             }
         }
 
-        var etagValue = response.Headers.ETag?.ToString();
-        if (!string.IsNullOrWhiteSpace(etagValue))
-        {
-            TryWriteText(metaPath, etagValue);
-        }
+        if (totalLength > 0 && total != totalLength)
+            throw new IOException($"Download length mismatch: received {total} of {totalLength} bytes.");
     }
 
     private static async Task<long?> TryGetRemoteLengthAsync(

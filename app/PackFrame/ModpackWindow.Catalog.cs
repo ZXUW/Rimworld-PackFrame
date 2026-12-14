@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -192,6 +193,86 @@ public partial class ModpackWindow
     {
         _selectedPack = pack;
         ShowPack(pack, item);
+        _installTask = null;
+        _installTargetInstance = null;
+        Find<Border>("InstallFlowPanel").IsVisible = false;
+        Find<StackPanel>("InstallTargetPanel").IsVisible = false;
+        Find<Button>("ResumeTaskButton").IsVisible = false;
+        Find<Button>("DeleteTaskButton").IsVisible = false;
+        Find<ProgressBar>("InstallProgressBar").IsVisible = false;
+        Find<TextBlock>("InstallFlowStatus").Text = string.Empty;
+        if (_packRoot is not null)
+        {
+            _installTask = ModpackInstallTaskStore.Load(_packRoot, pack.Id, pack.Revision);
+            if (_installTask is null && !string.IsNullOrWhiteSpace(pack.Id))
+            {
+                var tasksRoot = Path.Combine(_packRoot, "runtime", "modpack-tasks");
+                if (Directory.Exists(tasksRoot))
+                {
+                    foreach (var file in Directory.EnumerateFiles(tasksRoot, "task.json", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            var candidate = System.Text.Json.JsonSerializer.Deserialize(
+                                File.ReadAllText(file), PackFrameJsonContext.Default.ModpackInstallTask);
+                            if (candidate?.PackId == pack.Id && candidate.Revision == pack.Revision)
+                            {
+                                _installTask = candidate;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            if (_installTask is not null && _installTask.CurrentStep != "complete")
+            {
+                _selectedInstallTarget = _installTask.Target;
+                _installTargetInstance = _installTask.Target == "new" ? null :
+                    InstanceStore.Discover(_packRoot).FirstOrDefault(instance => instance.FolderName == _installTask.Target);
+                InitializeInstallSteps(pack, _installTask.UseSteamCmd, _installTask.SkipModsDownload,
+                    workshopOnly: !_installTask.SkipWorkshopDownload && _installTask.SkipModsDownload);
+                Find<Border>("InstallFlowPanel").IsVisible = true;
+                Find<Button>("ResumeTaskButton").Content = T("Continue task", "继续此任务", "繼續此任務", "タスクを再開");
+                Find<Button>("ResumeTaskButton").IsVisible = true;
+                Find<Button>("DeleteTaskButton").IsVisible = true;
+                Find<TextBlock>("InstallFlowStatus").Text = _installTask.CurrentStatus;
+                Find<StackPanel>("InstallTargetPanel").IsVisible = true;
+                Find<ComboBox>("InstallTargetBox").ItemsSource = InstanceStore.Discover(_packRoot)
+                    .Where(instance => !instance.IsOfficial && !instance.IsScratch && !instance.IsDamaged)
+                    .Select(instance => new InstallTargetItem(instance.FolderName, $"{instance.DisplayName} ({instance.FolderName})"))
+                    .Prepend(new InstallTargetItem("new", T("Create new instance", "创建新实例", "建立新實例", "新しいインスタンスを作成")))
+                    .ToList();
+                Find<ComboBox>("InstallTargetBox").SelectedItem = Find<ComboBox>("InstallTargetBox").Items
+                    .Cast<InstallTargetItem>().FirstOrDefault(target => target.Id == _installTask.Target);
+                if (Find<ComboBox>("InstallTargetBox").SelectedItem is InstallTargetItem target)
+                    _installTargetInstance = target.Id == "new" ? null : InstanceStore.Discover(_packRoot)
+                        .FirstOrDefault(instance => instance.FolderName == target.Id);
+                if (_installTask.ArchiveExpectedBytes is > 0)
+                {
+                    var progress = Find<ProgressBar>("InstallProgressBar");
+                    progress.IsVisible = true;
+                    progress.Value = Math.Clamp(_installTask.ArchiveBytes * 100d / _installTask.ArchiveExpectedBytes.Value, 0, 100);
+                }
+                var collectionId = ModpackService.ParseWorkshopId(pack.WorkshopCollectionId) ??
+                    ModpackService.ParseWorkshopId(pack.WorkshopUrl);
+                if (collectionId is { } id && _installTask.CollectionId == id.ToString() &&
+                    _installTask.CollectionIsCollection && _installTask.CollectionItems.Length > 0)
+                {
+                    _installTask.CompletedSteps = _installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                    UpdateInstallStep("download-workshop-collection", $"{_installTask.CollectionItems.Length} items restored");
+                }
+            }
+            else if (_installTask is not null)
+            {
+                Find<Border>("InstallFlowPanel").IsVisible = true;
+                InitializeInstallSteps(pack, _installTask.UseSteamCmd, _installTask.SkipModsDownload,
+                    workshopOnly: !_installTask.SkipWorkshopDownload && _installTask.SkipModsDownload);
+                UpdateInstallStep("complete", _installTask.CurrentStatus);
+                Find<Button>("ResumeTaskButton").IsVisible = false;
+                Find<Button>("DeleteTaskButton").IsVisible = false;
+            }
+        }
         SetCover(null);
         Find<TextBlock>("StatusText").Text = Localization.ModpackSelectHint(_language);
         _ = LoadCoverAsync(pack.Image ?? item.Entry.Image, version);

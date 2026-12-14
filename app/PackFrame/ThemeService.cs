@@ -44,6 +44,15 @@ internal static class ThemeService
     public static SolidColorBrush SelectedBrush { get; } =
         new(Color.Parse("#5C6E82"));
 
+    public static SolidColorBrush ActionButtonBrush { get; } =
+        new(Color.Parse("#4F5E70"));
+
+    public static SolidColorBrush ActionButtonHoverBrush { get; } =
+        new(Color.Parse("#5A6C80"));
+
+    public static SolidColorBrush ActionButtonPressedBrush { get; } =
+        new(Color.Parse("#66798F"));
+
     public static void Apply(string? hex, string? lightHex = null)
     {
         var value = Normalize(hex);
@@ -66,6 +75,9 @@ internal static class ThemeService
         HoverBrush.Color = Mix(background, textBase, 0.20);
         SelectedBrush.Color = TryParseColor(lightHex) ??
             Mix(background, textBase, 0.27);
+        ActionButtonBrush.Color = Mix(background, textBase, 0.29);
+        ActionButtonHoverBrush.Color = Mix(background, textBase, 0.34);
+        ActionButtonPressedBrush.Color = Mix(background, textBase, 0.39);
         if (Application.Current is { } application)
         {
             UpdateResource(application, "AppBackgroundBrush", BackgroundBrush);
@@ -76,6 +88,9 @@ internal static class ThemeService
             UpdateResource(application, "MutedTextBrush", MutedTextBrush);
             UpdateResource(application, "ItemHoverBrush", HoverBrush);
             UpdateResource(application, "ItemSelectedBrush", SelectedBrush);
+            UpdateResource(application, "ActionButtonBrush", ActionButtonBrush);
+            UpdateResource(application, "ActionButtonHoverBrush", ActionButtonHoverBrush);
+            UpdateResource(application, "ActionButtonPressedBrush", ActionButtonPressedBrush);
 
             foreach (var key in new[]
                      {

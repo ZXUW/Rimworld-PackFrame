@@ -197,7 +197,8 @@ public partial class MainWindow
     private void InvalidatePaneScrollRestore(ListBox list) =>
         _paneRestoreVersions[list] = _paneRestoreVersions.GetValueOrDefault(list) + 1;
 
-    private void ReplacePaneItems(ListBox list, IReadOnlyList<object> rows, string? scope, bool selectFirst = false)
+    private void ReplacePaneItems(ListBox list, IReadOnlyList<object> rows, string? scope,
+        bool selectFirst = false, bool restoreScroll = true)
     {
         var oldScope = _paneScopes.GetValueOrDefault(list);
         var snapshot = PaneSelectionSnapshot.Capture(list, oldScope, _paneAnchors.GetValueOrDefault(list));
@@ -210,6 +211,7 @@ public partial class MainWindow
         if (ReferenceEquals(_selectionAnchorList, list))
             _selectionAnchorIndex = anchor;
         InvalidatePaneScrollRestore(list);
+        if (!restoreScroll) return;
         if (!string.Equals(oldScope, scope, StringComparison.OrdinalIgnoreCase)) return;
         QueuePaneScrollRestore(list, offset);
     }

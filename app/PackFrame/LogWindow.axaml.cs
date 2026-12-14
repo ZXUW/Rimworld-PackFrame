@@ -27,6 +27,12 @@ public partial class LogWindow : Window
             Localization.OpenLogFile(language);
         this.FindControl<Button>("OpenLogFolderButton")!.Content =
             Localization.OpenLogFolder(language);
+        this.FindControl<Button>("ProbeNetworkButton")!.Content = OperationText.Choose(
+            language,
+            "Test Cloudflare",
+            "网络检测",
+            "網路檢測",
+            "回線テスト");
         KeyDown += OnWindowKeyDown;
         LoadLog();
         Opened += (_, _) => Dispatcher.UIThread.Post(
@@ -77,6 +83,29 @@ public partial class LogWindow : Window
         catch (Exception exception)
         {
             this.FindControl<SelectableTextBlock>("LogText")!.Text = exception.Message;
+        }
+    }
+
+    private async void OnProbeNetworkClick(object? sender, RoutedEventArgs e)
+    {
+        var button = sender as Button;
+        var log = this.FindControl<SelectableTextBlock>("LogText");
+        if (button is null || log is null) return;
+        button.IsEnabled = false;
+        try
+        {
+            log.Text += Environment.NewLine + OperationText.Choose(
+                _language, "Testing Cloudflare R2...", "正在检测 Cloudflare R2……",
+                "正在檢測 Cloudflare R2……", "Cloudflare R2 を確認中…");
+            this.FindControl<ScrollViewer>("LogScroll")?.ScrollToEnd();
+            var result = await ModpackService.ProbeHostAsync(
+                ModpackService.CloudflareArchiveHost, System.Threading.CancellationToken.None);
+            log.Text += Environment.NewLine + result;
+            this.FindControl<ScrollViewer>("LogScroll")?.ScrollToEnd();
+        }
+        finally
+        {
+            button.IsEnabled = true;
         }
     }
 

@@ -712,6 +712,17 @@ public static class Localization
         };
     }
 
+    public static string DeleteModpackProgressConfirmMessage(string? language, string packName)
+    {
+        return language switch
+        {
+            SimplifiedChinese => $"删除实例 {packName} 的下载进度？已下载的文件和暂存数据也会一起删除。",
+            TraditionalChinese => $"刪除實例 {packName} 的下載進度？已下載的檔案和暫存資料也會一起刪除。",
+            Japanese => $"インスタンス {packName} のダウンロード進捗を削除しますか？ダウンロード済みファイルと一時データも削除されます。",
+            _ => $"Delete the download progress for instance {packName}? Downloaded files and staging data will also be deleted."
+        };
+    }
+
     public static string AllSources(string? language)
     {
         return language switch
@@ -1691,10 +1702,10 @@ public static class Localization
     {
         return language switch
         {
-            SimplifiedChinese => "正版\n（下载为新的排序）",
-            TraditionalChinese => "正版\n（下載為新的排序）",
-            Japanese => "正規版\n（新しい並び順としてダウンロード）",
-            _ => "Licensed\n(Download as a new load order)"
+            SimplifiedChinese => "游戏为正版",
+            TraditionalChinese => "遊戲為正版",
+            Japanese => "ゲームは正規版",
+            _ => "Game is licensed"
         };
     }
 
@@ -1768,10 +1779,10 @@ public static class Localization
     {
         return language switch
         {
-            SimplifiedChinese => "重新读取排序\n（复原当前的排序和设置）",
-            TraditionalChinese => "重新讀取排序\n（復原目前的排序和設定）",
-            Japanese => "並び順を再読み込み\n（現在の並び順と設定をリセット）",
-            _ => "Reload load order\n(Reset the current load order and settings)"
+            SimplifiedChinese => "应用配置文件\n（重新读取排序和设置）",
+            TraditionalChinese => "套用設定檔\n（重新讀取排序和設定）",
+            Japanese => "設定ファイルを適用\n（並び順と設定を再読み込み）",
+            _ => "Apply config file\n(Reload order and settings)"
         };
     }
 
@@ -1779,10 +1790,10 @@ public static class Localization
     {
         return language switch
         {
-            SimplifiedChinese => "盗版\n（下载为新的排序）",
-            TraditionalChinese => "盜版\n（下載為新的排序）",
-            Japanese => "非正規版\n（新しい並び順としてダウンロード）",
-            _ => "Unlicensed\n(Download as a new load order)"
+            SimplifiedChinese => "游戏为盗版",
+            TraditionalChinese => "遊戲為盜版",
+            Japanese => "ゲームは非正規版",
+            _ => "Game is unlicensed"
         };
     }
 
@@ -1790,12 +1801,28 @@ public static class Localization
     {
         return language switch
         {
-            SimplifiedChinese => "正版\n（下载为新的排序，但是不下载本地模组）",
-            TraditionalChinese => "正版\n（下載為新的排序，但不下載本地模組）",
-            Japanese => "正規版\n（新しい並び順としてダウンロード、ローカルMODを除く）",
-            _ => "Licensed\n(Download as a new load order without local mods)"
+        SimplifiedChinese => "下载本地模组\n（游戏为正版）",
+        TraditionalChinese => "下載本機模組\n（遊戲為正版）",
+        Japanese => "ローカルMODをダウンロード\n（正規版）",
+        _ => "Download local mods\n(Licensed game)"
         };
     }
+
+    public static string ModpackWorkshopOnlySteamCmd(string? language) => language switch
+    {
+        SimplifiedChinese => "下载工坊模组\n（游戏为正版）",
+        TraditionalChinese => "下載工坊模組\n（遊戲為正版）",
+        Japanese => "ワークショップMODをダウンロード\n（正規版）",
+        _ => "Download Workshop mods\n(Licensed game)"
+    };
+
+    public static string ModpackApplyConfigDescription(string? language) => language switch
+    {
+        SimplifiedChinese => "重新读取排序和设置",
+        TraditionalChinese => "重新讀取排序和設定",
+        Japanese => "並び順と設定を再読み込み",
+        _ => "Reload order and settings"
+    };
 
     public static string ModpackSteamCmdSoon(string? language)
     {

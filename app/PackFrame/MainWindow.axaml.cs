@@ -669,11 +669,20 @@ public partial class MainWindow : Window
         _undoButton.Click += OnUndoClick;
         _redoButton.Click += OnRedoClick;
         _inactiveSearchBox.TextChanged += (_, _) =>
+        {
+            SyncSearchClear(_inactiveSearchBox, "InactiveSearchClear");
             OnSearchTextChanged(_inactiveSearch, _inactiveSearchBox.Text, _inactiveList);
+        };
         _activeSearchBox1.TextChanged += (_, _) =>
+        {
+            SyncSearchClear(_activeSearchBox1, "ActiveSearchClear1");
             OnSearchTextChanged(_activeSearch1, _activeSearchBox1.Text, _activeList1);
+        };
         _activeSearchBox2.TextChanged += (_, _) =>
+        {
+            SyncSearchClear(_activeSearchBox2, "ActiveSearchClear2");
             OnSearchTextChanged(_activeSearch2, _activeSearchBox2.Text, _activeList2);
+        };
         _inactiveSearchField.SelectionChanged += (_, _) =>
             OnSearchFieldChanged(_inactiveSearch, _inactiveSearchField, _inactiveList);
         _activeSearchField1.SelectionChanged += (_, _) =>
@@ -823,10 +832,10 @@ public partial class MainWindow : Window
         _discordLinkButton.Content = "Discord";
         _backgroundButton.Content = OperationText.Choose(
             language,
-            "Background",
-            "背景",
-            "背景",
-            "背景"
+            "Background color",
+            "背景色",
+            "背景色",
+            "背景色"
         );
         _checkUpdateButton.Content = OperationText.Choose(
             language,
@@ -3376,6 +3385,27 @@ public partial class MainWindow : Window
         ShowDetails(first);
     }
 
+    private void SyncSearchClear(TextBox box, string buttonName)
+    {
+        if (this.FindControl<Button>(buttonName) is { } button)
+            button.IsVisible = !string.IsNullOrEmpty(box.Text);
+    }
+
+    private void ClearSearchBox(TextBox box)
+    {
+        box.Text = string.Empty;
+        box.Focus();
+    }
+
+    private void OnInactiveSearchClearClick(object? sender, RoutedEventArgs e) =>
+        ClearSearchBox(_inactiveSearchBox);
+
+    private void OnActiveSearchClear1Click(object? sender, RoutedEventArgs e) =>
+        ClearSearchBox(_activeSearchBox1);
+
+    private void OnActiveSearchClear2Click(object? sender, RoutedEventArgs e) =>
+        ClearSearchBox(_activeSearchBox2);
+
     private void OnSearchTextChanged(ModSearchState state, string? text, ListBox list)
     {
         SetPaneInteractionContext(list);
@@ -3433,8 +3463,22 @@ public partial class MainWindow : Window
         var visible = ApplyModNotes(ApplyModColors(ApplyProblemFilters(matches, filter), ModColorStore.Load(_packRoot)), showCategoryBadge: !inactive || !_config.InactiveCategoryMode);
         var displayRows = inactive ? BuildInactiveDisplayRows(visible) : visible;
         _refreshing = true;
-        ReplacePaneItems(list, displayRows, _paneScopes.GetValueOrDefault(list), selectFirst: true);
+        var selectedId = (list.SelectedItem as ModInfo)?.PackageId;
+        var keepSelected = selectedId is not null && displayRows.OfType<ModInfo>()
+            .Any(mod => string.Equals(mod.PackageId, selectedId, StringComparison.OrdinalIgnoreCase));
+        ReplacePaneItems(list, displayRows, _paneScopes.GetValueOrDefault(list),
+            selectFirst: true, restoreScroll: !keepSelected);
         var first = list.SelectedItem as ModInfo;
+        if (keepSelected && first is not null)
+        {
+            // Keep the selected mod pinned to the middle while the query grows/shrinks,
+            // so typing or deleting characters never makes the list jump.
+            Dispatcher.UIThread.Post(() =>
+            {
+                list.ScrollIntoView(first);
+                Dispatcher.UIThread.Post(() => CenterListOn(list, first), DispatcherPriority.Background);
+            }, DispatcherPriority.Background);
+        }
         _refreshing = false;
         if (inactive) _inactiveCount = visible.Count;
         else if (firstColumn) _active1Count = visible.Count;
@@ -3591,6 +3635,7 @@ public partial class MainWindow : Window
             flyout.Items.Add(CreateMenuItem((_inactiveSortField == field ? "✓ " : "   ") + SortFieldName(field, language), true, () =>
             {
                 _inactiveSortField = field;
+                if (field == 5) _inactiveSortAscending = false;
                 _officialSortField = -1;   // an explicit pick wins over the restore
                 UpdateSortButton(language);
                 RefreshInactivePreservingScroll();
@@ -4379,6 +4424,7 @@ public partial class MainWindow : Window
 
         var step = e.Delta.Y > 0 ? -1 : 1;
         _inactiveSortField = (_inactiveSortField + step + 7) % 7;
+        if (_inactiveSortField == 5) _inactiveSortAscending = false;
         UpdateSortButton(_config.Language);
         RefreshInactivePreservingScroll();
         e.Handled = true;
@@ -4410,6 +4456,17 @@ public partial class MainWindow : Window
             .OfType<ScrollViewer>()
             .FirstOrDefault()
             ?.Offset ?? default;
+    }
+
+    private static void CenterListOn(ListBox list, object item)
+    {
+        var viewer = list.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        if (viewer is null || list.ContainerFromItem(item) is not Control container) return;
+        var top = container.TranslatePoint(new Point(0, 0), viewer);
+        if (top is null) return;
+        var target = viewer.Offset.Y + top.Value.Y + container.Bounds.Height / 2 - viewer.Viewport.Height / 2;
+        var maximum = Math.Max(0, viewer.Extent.Height - viewer.Viewport.Height);
+        viewer.Offset = new Vector(viewer.Offset.X, Math.Clamp(target, 0, maximum));
     }
 
     private static void SetListScrollOffset(ListBox list, Vector offset)
@@ -7985,7 +8042,22 @@ public partial class MainWindow : Window
 
         try
         {
+            var installTask = ModpackInstallTaskStore.Load(_packRoot, result.Id, result.Revision);
+            if (installTask is not null)
+            {
+                installTask.CurrentStep = "commit";
+                installTask.CurrentStatus = "Creating instance";
+                ModpackInstallTaskStore.Save(_packRoot, installTask);
+            }
             var created = await Task.Run(() => ModpackInstanceInstaller.Create(_packRoot, _gameVersion, result));
+            if (installTask is not null)
+            {
+                installTask.CurrentStep = "complete";
+                installTask.CompletedSteps = installTask.CompletedSteps.Append("commit").Append("complete").Distinct().ToArray();
+                installTask.CurrentStatus = "Complete";
+                ModpackInstallTaskStore.Save(_packRoot, installTask);
+                FileTransactions.TryDeleteDirectory(ModpackInstallTaskStore.GetDirectory(_packRoot, result.Id, result.Revision));
+            }
             if (_gameInstallation is not null)
             {
                 await LoadModsAsync(_gameInstallation);

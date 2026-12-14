@@ -483,12 +483,23 @@
                             <Border Classes="field"
                                     Height="28"
                                     CornerRadius="0">
-                                <TextBox x:Name="InactiveSearchBox"
-                                         Background="#01000000"
-                                         BorderThickness="0"
-                                         CornerRadius="0"
-                                         Padding="8,3"
-                                         VerticalContentAlignment="Center" />
+                                <Grid>
+                                    <TextBox x:Name="InactiveSearchBox"
+                                             Background="#01000000"
+                                             BorderThickness="0"
+                                             CornerRadius="0"
+                                             Padding="8,3,26,3"
+                                             VerticalContentAlignment="Center" />
+                                    <Button x:Name="InactiveSearchClear"
+                                            Classes="searchclear"
+                                            Content="✕"
+                                            Width="20" Height="20"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,4,0"
+                                            IsVisible="False"
+                                            Click="OnInactiveSearchClearClick" />
+                                </Grid>
                             </Border>
                             <ComboBox x:Name="InactiveSearchField"
                                       Theme="{StaticResource SearchFieldCombo}"
@@ -578,6 +589,7 @@
                                 <ComboBox Height="28"
                                           VerticalContentAlignment="Center"
                                           x:Name="InstanceCombo1"
+                                          Theme="{StaticResource InstanceCombo}"
                                           MinWidth="0"
                                           FontWeight="SemiBold"
                                           HorizontalAlignment="Stretch"
@@ -612,6 +624,7 @@
                             </Grid>
                             <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*">
                                  <Button x:Name="InstanceActionButton1"
+                                         Classes="lighter"
                                          Theme="{StaticResource FlatButton}"
                                          MinWidth="48"
                                          Padding="10,0"
@@ -622,6 +635,7 @@
                                         Click="OnInstanceActionsClick" />
                                 <Button x:Name="ModpackButton1"
                                         Grid.Column="1"
+                                        Classes="lighter"
                                         Theme="{StaticResource FlatButton}"
                                         Padding="10,0"
                                         MinHeight="28"
@@ -631,6 +645,7 @@
                                         Click="OnModpack1Click" />
                                 <Button x:Name="AutoSortButton1"
                                         Grid.Column="2"
+                                        Classes="lighter"
                                         Theme="{StaticResource FlatButton}"
                                         Padding="10,0"
                                         MinHeight="28"
@@ -654,12 +669,23 @@
                             <Border Classes="field"
                                     Height="28"
                                     CornerRadius="0">
-                                <TextBox x:Name="ActiveSearchBox1"
-                                         Background="#01000000"
-                                         BorderThickness="0"
-                                         CornerRadius="0"
-                                         Padding="8,3"
-                                         VerticalContentAlignment="Center" />
+                                <Grid>
+                                    <TextBox x:Name="ActiveSearchBox1"
+                                             Background="#01000000"
+                                             BorderThickness="0"
+                                             CornerRadius="0"
+                                             Padding="8,3,26,3"
+                                             VerticalContentAlignment="Center" />
+                                    <Button x:Name="ActiveSearchClear1"
+                                            Classes="searchclear"
+                                            Content="✕"
+                                            Width="20" Height="20"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,4,0"
+                                            IsVisible="False"
+                                            Click="OnActiveSearchClear1Click" />
+                                </Grid>
                             </Border>
                             <ComboBox x:Name="ActiveSearchField1"
                                       Theme="{StaticResource SearchFieldCombo}"
@@ -758,6 +784,7 @@
                                 <ComboBox Height="28"
                                           VerticalContentAlignment="Center"
                                           x:Name="InstanceCombo2"
+                                          Theme="{StaticResource InstanceCombo}"
                                           MinWidth="0"
                                           FontWeight="SemiBold"
                                           HorizontalAlignment="Stretch"
@@ -787,6 +814,7 @@
                             </Grid>
                             <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,*">
                                 <Button x:Name="InstanceActionButton2"
+                                        Classes="lighter"
                                         Theme="{StaticResource FlatButton}"
                                         MinWidth="48"
                                         Padding="10,0"
@@ -797,6 +825,7 @@
                                         Click="OnInstanceActionsClick" />
                                 <Button x:Name="ModpackButton2"
                                         Grid.Column="1"
+                                        Classes="lighter"
                                         Theme="{StaticResource FlatButton}"
                                         Padding="10,0"
                                         MinHeight="28"
@@ -806,6 +835,7 @@
                                         Click="OnModpack2Click" />
                                 <Button x:Name="AutoSortButton2"
                                         Grid.Column="2"
+                                        Classes="lighter"
                                         Theme="{StaticResource FlatButton}"
                                         Padding="10,0"
                                         MinHeight="28"
@@ -829,12 +859,23 @@
                             <Border Classes="field"
                                     Height="28"
                                     CornerRadius="0">
-                                <TextBox x:Name="ActiveSearchBox2"
-                                         Background="#01000000"
-                                         BorderThickness="0"
-                                         CornerRadius="0"
-                                         Padding="8,3"
-                                         VerticalContentAlignment="Center" />
+                                <Grid>
+                                    <TextBox x:Name="ActiveSearchBox2"
+                                             Background="#01000000"
+                                             BorderThickness="0"
+                                             CornerRadius="0"
+                                             Padding="8,3,26,3"
+                                             VerticalContentAlignment="Center" />
+                                    <Button x:Name="ActiveSearchClear2"
+                                            Classes="searchclear"
+                                            Content="✕"
+                                            Width="20" Height="20"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,4,0"
+                                            IsVisible="False"
+                                            Click="OnActiveSearchClear2Click" />
+                                </Grid>
                             </Border>
                             <ComboBox x:Name="ActiveSearchField2"
                                       Theme="{StaticResource SearchFieldCombo}"

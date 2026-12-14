@@ -35,6 +35,41 @@ public sealed class ModpackModRow
     public required string GameVersion { get; init; }
 }
 
+public sealed class ModpackInstallStepRow
+{
+    public required string Id { get; init; }
+    public required string Title { get; init; }
+    public string Detail { get; set; } = string.Empty;
+    public bool IsDone { get; set; }
+    public bool IsCurrent { get; set; }
+    public bool ShowConnector => HasPrevious;
+    public bool ShowBottomConnector { get; set; }
+    public bool HasPrevious { get; set; }
+    public Avalonia.Media.IBrush NodeBrush => IsDone
+        ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#54C49A"))
+        : Avalonia.Media.Brushes.Transparent;
+    public Avalonia.Media.IBrush NodeBorderBrush => IsDone
+        ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#54C49A"))
+        : IsCurrent
+            ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#72AFFF"))
+            : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#344155"));
+    public Avalonia.Media.IBrush ConnectorBrush => PreviousIsDone
+        ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#54C49A"))
+        : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#344155"));
+    public Avalonia.Media.IBrush BottomConnectorBrush => IsDone
+        ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#54C49A"))
+        : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#344155"));
+    public bool PreviousIsDone { get; set; }
+    public Avalonia.Media.IBrush TitleBrush => IsCurrent
+        ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#EAF1F8"))
+        : new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#9AA7B8"));
+    public string Marker => IsDone ? "✓" : string.Empty;
+    public Avalonia.Media.FontWeight TitleWeight => IsCurrent
+        ? Avalonia.Media.FontWeight.SemiBold
+        : Avalonia.Media.FontWeight.Normal;
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
+}
+
 public partial class ModpackWindow : UserControl
 {
     private readonly TaskCompletionSource<ModpackInstallResult?> _completion =
@@ -71,6 +106,15 @@ public partial class ModpackWindow : UserControl
     private CancellationTokenSource? _coverCancellation;
     private readonly Dictionary<string, byte[]> _coverCache = new();
     private long _coverCacheBytes;
+    private bool _pendingUseSteamCmd;
+    private bool _pendingSkipLocalModsDownload;
+    private bool _pendingSkipWorkshopDownload;
+    private bool _pendingApplyConfigOnly;
+    private string? _pendingModeKey;
+    private string? _selectedInstallTarget;
+    private ManagedInstance? _installTargetInstance;
+    private ModpackInstallTask? _installTask;
+    private readonly List<ModpackInstallStepRow> _installStepRows = new();
 
     public ModpackWindow()
     {
@@ -114,6 +158,12 @@ public partial class ModpackWindow : UserControl
     {
         if (_committingUpdate) return false;
         if (_closed) return true;
+        if (_busy)
+        {
+            _operationCancellation?.Cancel();
+            _busy = false;
+            _operationCancellation = null;
+        }
         _closed = true;
         _operationCancellation?.Cancel();
         _catalogVersion++;
@@ -145,22 +195,32 @@ public partial class ModpackWindow : UserControl
             Find<Button>("SteamCmdButton"),
             Localization.ModpackSteamCmdInstall(_language)
         );
-        SetButtonText(
+        SetPrimarySecondaryButtonText(
             Find<Button>("WorkshopOnlyButton"),
             Localization.ModpackWorkshopOnlyInstall(_language)
         );
-        SetButtonText(
-            Find<Button>("ApplyConfigButton"),
-            Localization.ModpackApplyConfig(_language)
+        SetPrimarySecondaryButtonText(
+            Find<Button>("SteamCmdWorkshopOnlyButton"),
+            Localization.ModpackWorkshopOnlySteamCmd(_language)
         );
+        SetPrimarySecondaryButtonText(Find<Button>("ApplyConfigButton"),
+            Localization.ModpackApplyConfig(_language));
         Find<Button>("AdvancedOptionsButton").Content = T(
             "Advanced options", "高级选项", "進階選項", "詳細オプション");
         Find<Button>("CloseButton").Content = Localization.CloseButton(_language);
         Find<Button>("CancelOperationButton").Content =
             Localization.CancelButton(_language);
         Find<Button>("CancelOperationButton").IsVisible = false;
+        Find<TextBlock>("InstallTargetLabel").Text = T(
+            "Install target", "安装目标", "安裝目標", "インストール先");
+        Find<Button>("StartInstallButton").Content = T(
+            "Start", "开始", "開始", "開始");
+        Find<ComboBox>("InstallTargetBox").SelectionChanged += OnInstallTargetChanged;
+        Find<ComboBox>("InstallTargetBox").SelectionChanged -= OnInstallTargetChanged;
 
         var resumeDownload = Find<Button>("ResumeDownloadButton");
+        Find<Button>("ResumeTaskButton").Content = T("Continue task", "继续此任务", "繼續此任務", "タスクを再開");
+        Find<Button>("DeleteTaskButton").Content = Localization.DeleteButton(_language);
         resumeDownload.Content = OperationText.Choose(
             _language,
             "Refresh and resume",
@@ -204,6 +264,16 @@ public partial class ModpackWindow : UserControl
 
     private static void SetButtonText(Button button, string text)
     {
+        SetButtonText(button, text, ThemeService.PrimaryTextBrush, ThemeService.SecondaryTextBrush);
+    }
+
+    private static void SetPrimarySecondaryButtonText(Button button, string text)
+    {
+        SetButtonText(button, text, ThemeService.PrimaryTextBrush, ThemeService.SecondaryTextBrush);
+    }
+
+    private static void SetButtonText(Button button, string text, IBrush primaryBrush, IBrush secondaryBrush)
+    {
         var panel = new StackPanel
         {
             Spacing = 1
@@ -215,7 +285,7 @@ public partial class ModpackWindow : UserControl
             {
                 Text = lines[i],
                 FontSize = i == 0 ? 14 : 10,
-                Foreground = i == 0 ? ThemeService.PrimaryTextBrush : ThemeService.SecondaryTextBrush,
+                Foreground = i == 0 ? primaryBrush : secondaryBrush,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             });
@@ -559,6 +629,9 @@ public partial class ModpackWindow : UserControl
         Find<Button>("SteamCmdButton").IsEnabled = ready && _canInstall;
         Find<Button>("ApplyConfigButton").IsEnabled =
             ready && _canApplyConfig;
+        Find<ComboBox>("InstallTargetBox").IsEnabled = ready;
+        Find<Button>("StartInstallButton").IsEnabled = ready &&
+            Find<ComboBox>("InstallTargetBox").SelectedItem is not null;
     }
 
     private void OnRepoMenuClick(object? sender, RoutedEventArgs e)
@@ -610,18 +683,291 @@ public partial class ModpackWindow : UserControl
 
     private async void OnInstallClick(object? sender, RoutedEventArgs e)
     {
-        await InstallFromLinkAsync(false);
+        QueueInstall(false);
     }
 
     private async void OnSteamCmdInstallClick(object? sender, RoutedEventArgs e)
     {
-        await InstallFromLinkAsync(true);
+        QueueInstall(true);
     }
 
     private async void OnWorkshopOnlyInstallClick(object? sender, RoutedEventArgs e)
     {
         Find<Button>("AdvancedOptionsButton").Flyout?.Hide();
-        await InstallFromLinkAsync(false, skipModsDownload: true);
+        QueueInstall(false, skipLocalModsDownload: false, skipWorkshopDownload: true);
+    }
+
+    private async void OnSteamCmdWorkshopOnlyInstallClick(object? sender, RoutedEventArgs e)
+    {
+        Find<Button>("AdvancedOptionsButton").Flyout?.Hide();
+        QueueInstall(false, skipLocalModsDownload: true, skipWorkshopDownload: false);
+    }
+
+    private void QueueInstall(bool useSteamCmd, bool skipLocalModsDownload = false,
+        bool skipWorkshopDownload = false, bool applyConfigOnly = false, bool resetTarget = true)
+    {
+        if (_selectedPack is null || _busy) return;
+        _pendingUseSteamCmd = useSteamCmd;
+        _pendingSkipLocalModsDownload = skipLocalModsDownload;
+        _pendingSkipWorkshopDownload = skipWorkshopDownload;
+        _pendingApplyConfigOnly = applyConfigOnly;
+        var modeKey = $"{useSteamCmd}:{skipLocalModsDownload}:{skipWorkshopDownload}:{applyConfigOnly}";
+        var modeChanged = !string.Equals(_pendingModeKey, modeKey, StringComparison.Ordinal);
+        _pendingModeKey = modeKey;
+        if (resetTarget)
+        {
+            _selectedInstallTarget = null;
+            _installTargetInstance = null;
+        }
+        if (modeChanged && !applyConfigOnly && _installTask is not null &&
+            (_installTask.UseSteamCmd != useSteamCmd ||
+             _installTask.SkipModsDownload != skipLocalModsDownload ||
+             _installTask.SkipWorkshopDownload != skipWorkshopDownload))
+        {
+            // The saved task belongs to another download mode; start clean for this one.
+            _installTask = null;
+            Find<Border>("InstallFlowPanel").IsVisible = false;
+            Find<Button>("ResumeTaskButton").IsVisible = false;
+            Find<Button>("DeleteTaskButton").IsVisible = false;
+            Find<ProgressBar>("InstallProgressBar").IsVisible = false;
+            Find<TextBlock>("InstallFlowStatus").Text = string.Empty;
+        }
+        var targets = new List<InstallTargetItem>();
+        if (!applyConfigOnly)
+            targets.Add(new("new", T("Create new instance", "创建新实例", "建立新實例", "新しいインスタンスを作成")));
+        var discoveredInstances = InstanceStore.Discover(_packRoot!);
+        foreach (var instance in discoveredInstances)
+        {
+            if (instance.IsOfficial || instance.IsScratch || instance.IsDamaged) continue;
+            targets.Add(new InstallTargetItem(instance.FolderName, $"{instance.DisplayName} ({instance.FolderName})"));
+        }
+        var targetBox = Find<ComboBox>("InstallTargetBox");
+        targetBox.SelectionChanged -= OnInstallTargetChanged;
+        targetBox.ItemsSource = targets;
+        targetBox.SelectedIndex = _selectedInstallTarget is null
+            ? (targets.Count > 0 ? 0 : -1)
+            : targets.FindIndex(item => item.Id == _selectedInstallTarget);
+        if (targetBox.SelectedIndex < 0 && targets.Count > 0) targetBox.SelectedIndex = 0;
+        targetBox.SelectionChanged += OnInstallTargetChanged;
+        if (targetBox.SelectedItem is InstallTargetItem initialTarget)
+        {
+            _selectedInstallTarget = initialTarget.Id;
+            _installTargetInstance = initialTarget.Id == "new" ? null : InstanceStore.Discover(_packRoot!)
+                .FirstOrDefault(instance => instance.FolderName == initialTarget.Id);
+        }
+        Find<StackPanel>("InstallTargetPanel").IsVisible = true;
+        Find<TextBlock>("InstallTargetLabel").Text = applyConfigOnly
+            ? T("Apply config to instance", "选择要应用配置的实例", "選擇要套用設定的實例", "設定を適用するインスタンス")
+            : T("Install target", "安装目标", "安裝目標", "インストール先");
+        Find<TextBlock>("InstallModeText").Text = applyConfigOnly
+            ? Localization.ModpackApplyConfig(_language).Replace('\n', ' ')
+            : skipWorkshopDownload
+                ? Localization.ModpackWorkshopOnlyInstall(_language).Replace('\n', ' ')
+                : skipLocalModsDownload
+                    ? Localization.ModpackWorkshopOnlySteamCmd(_language).Replace('\n', ' ')
+                    : useSteamCmd ? Localization.ModpackSteamCmdInstall(_language).Replace('\n', ' ')
+                    : Localization.ModpackInstall(_language).Replace('\n', ' ');
+        var startButton = Find<Button>("StartInstallButton");
+        startButton.Content = applyConfigOnly
+            ? T("Apply", "应用", "套用", "適用")
+            : T("Start", "开始", "開始", "開始");
+        if (_installTask is null) Find<Border>("InstallFlowPanel").IsVisible = false;
+        Find<ComboBox>("InstallTargetBox").SelectionChanged -= OnInstallTargetChanged;
+        Find<ComboBox>("InstallTargetBox").SelectionChanged += OnInstallTargetChanged;
+        if (Find<ComboBox>("InstallTargetBox").SelectedItem is InstallTargetItem selected)
+            _selectedInstallTarget = selected.Id;
+        Find<Button>("StartInstallButton").IsEnabled = Find<ComboBox>("InstallTargetBox").SelectedItem is not null;
+        SetControls(true);
+    }
+
+    internal sealed record InstallTargetItem(string Id, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private void OnInstallTargetChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (Find<ComboBox>("InstallTargetBox").SelectedItem is InstallTargetItem item)
+        {
+            _selectedInstallTarget = item.Id;
+            _installTargetInstance = item.Id == "new" ? null : InstanceStore.Discover(_packRoot!)
+                .FirstOrDefault(instance => instance.FolderName == item.Id);
+        }
+        Find<Button>("StartInstallButton").IsEnabled = !_busy &&
+            Find<ComboBox>("InstallTargetBox").SelectedItem is not null;
+    }
+
+    private async void OnStartInstallClick(object? sender, RoutedEventArgs e)
+    {
+        if (Find<ComboBox>("InstallTargetBox").SelectedItem is not InstallTargetItem target) return;
+        _selectedInstallTarget = target.Id;
+        Find<StackPanel>("InstallTargetPanel").IsVisible = false;
+        if (_pendingApplyConfigOnly)
+            await ApplyConfigToTargetAsync(target.Id);
+        else
+            await InstallFromLinkAsync(_pendingUseSteamCmd, _pendingSkipLocalModsDownload,
+                _pendingSkipWorkshopDownload);
+    }
+
+    private async Task ApplyConfigToTargetAsync(string targetId)
+    {
+        if (_busy || _packRoot is null || _selectedItem is null || _indexUri is null || _game is null)
+            return;
+        var target = InstanceStore.Discover(_packRoot).FirstOrDefault(instance => instance.FolderName == targetId);
+        if (target is null || target.IsOfficial || target.IsScratch || target.IsDamaged)
+        {
+            Find<TextBlock>("StatusText").Text = T("Choose a valid instance.", "请选择有效实例。", "請選擇有效實例。", "有効なインスタンスを選択してください。");
+            return;
+        }
+        if (GameLaunchService.IsRunning() || InstanceStore.HasPendingMods)
+        {
+            Find<TextBlock>("StatusText").Text = InstanceStore.HasPendingMods
+                ? Localization.UnsavedChanges(_language) : Localization.ModpackGameRunning(_language);
+            return;
+        }
+
+        _busy = true;
+        using var cancellation = new CancellationTokenSource();
+        _operationCancellation = cancellation;
+        SetControls(false);
+        Find<Border>("InstallFlowPanel").IsVisible = true;
+        try
+        {
+            var pack = await ReadPackForOperationAsync(cancellation.Token);
+            InitializeInstallSteps(pack, false, true, applyConfigOnly: true);
+            UpdateInstallStep("download-config", T("Downloading configuration files...", "正在下载配置文件……", "正在下載設定檔……", "設定ファイルをダウンロード中…"));
+            if (string.IsNullOrWhiteSpace(pack.ConfigBaseUrl) || pack.ConfigFiles.Count == 0)
+                throw new InvalidOperationException(Localization.SyncConfigNoSource(_language));
+            await ModpackService.DownloadConfigToAsync(
+                pack.ConfigBaseUrl,
+                pack.ConfigFiles,
+                target.ConfigDirectoryPath,
+                text => Dispatcher.UIThread.Post(() => { if (!_closed) UpdateInstallStep("download-config", text); }),
+                cancellation.Token,
+                _language);
+            UpdateInstallStep("commit", T("Configuration applied.", "配置文件已应用。", "設定檔已套用。", "設定ファイルを適用しました。"));
+            InstanceStore.SetPackBinding(target, pack.Id, pack.ConfigBaseUrl, pack.ConfigFiles, target.IsSteamCmd);
+            ConfigApplied = true;
+            TryClose();
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_closed) Find<TextBlock>("InstallFlowStatus").Text = Localization.OperationCancelled(_language);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Apply modpack configuration to selected instance", exception);
+            if (!_closed) UpdateInstallStep("download-config", exception.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_operationCancellation, cancellation)) _operationCancellation = null;
+            _busy = false;
+            if (!_closed) SetControls(true);
+        }
+    }
+
+    private void InitializeInstallSteps(ModpackDefinition pack, bool useSteamCmd, bool skipLocalModsDownload, bool workshopOnly = false, bool applyConfigOnly = false)
+    {
+        var ids = new List<(string Id, string Title, bool Show)>
+        {
+            ("read-list", T("Read list", "读取列表", "讀取清單", "リストを読み込む"), true),
+            ("download-workshop-collection", T(workshopOnly ? "Download Workshop mods" : "Download Workshop collection", workshopOnly ? "下载工坊模组" : "下载创意工坊合集", workshopOnly ? "下載工坊模組" : "下載創意工坊合集", workshopOnly ? "ワークショップ MOD をダウンロード" : "ワークショップコレクションをダウンロード"),
+                !applyConfigOnly && (workshopOnly || (!(_installTask?.SkipWorkshopDownload ?? false) &&
+                    (ModpackService.ParseWorkshopId(pack.WorkshopCollectionId) is not null || ModpackService.ParseWorkshopId(pack.WorkshopUrl) is not null || ModpackService.ParseWorkshopId(_workshopUrl) is not null)))),
+            ("download-local-archive", T("Download local mods", "下载本地模组", "下載本機模組", "ローカル MOD をダウンロード"), !skipLocalModsDownload && (!string.IsNullOrWhiteSpace(pack.ModsArchive) || !string.IsNullOrWhiteSpace(pack.ModsArchiveR2))),
+            ("extract-local-mods", T("Extract local mods", "解压本地模组", "解壓本機模組", "ローカル MOD を展開"), !skipLocalModsDownload && (!string.IsNullOrWhiteSpace(pack.ModsArchive) || !string.IsNullOrWhiteSpace(pack.ModsArchiveR2))),
+            ("download-local-overlays", T("Download local mod updates", "下载本地模组更新包", "下載本機模組更新包", "ローカル MOD 更新をダウンロード"), !skipLocalModsDownload && pack.Mods?.Any(mod => mod.Source == "local" && !string.IsNullOrWhiteSpace(mod.DownloadUrl)) == true),
+            ("steamcmd-workshop", T("SteamCMD Workshop downloads", "SteamCMD 下载创意工坊模组", "SteamCMD 下載創意工坊模組", "SteamCMD でワークショップ MOD をダウンロード"), useSteamCmd && !(_installTask?.SkipWorkshopDownload ?? false)),
+            ("download-config", T("Download config files", "下载配置文件", "下載設定檔", "設定ファイルをダウンロード"), pack.ConfigFiles.Count > 0 && (applyConfigOnly || !skipLocalModsDownload)),
+            ("check", T("Check", "检查", "檢查", "確認"), !applyConfigOnly),
+            ("commit", T(applyConfigOnly ? "Apply config" : _selectedInstallTarget == "new" ? "Create instance" : "Overwrite instance", applyConfigOnly ? "应用配置文件" : _selectedInstallTarget == "new" ? "创建实例" : "覆盖实例", applyConfigOnly ? "套用設定檔" : _selectedInstallTarget == "new" ? "建立實例" : "覆蓋實例", applyConfigOnly ? "設定ファイルを適用" : _selectedInstallTarget == "new" ? "インスタンスを作成" : "インスタンスを上書き"), true),
+            ("complete", T("Complete", "完成", "完成", "完了"), !applyConfigOnly)
+        };
+        _installStepRows.Clear();
+        if (_installTask is { } task && !string.IsNullOrWhiteSpace(task.CurrentStep) && task.CurrentStep != "read-list")
+            task.CompletedSteps = task.CompletedSteps.Append("read-list").Distinct().ToArray();
+        foreach (var (id, title, show) in ids.Where(item => item.Show))
+        {
+            var done = _installTask?.CompletedSteps.Contains(id) == true;
+            _installStepRows.Add(new ModpackInstallStepRow
+            {
+                Id = id,
+                Title = title,
+                IsDone = done,
+                IsCurrent = _installTask?.CurrentStep == id && !done,
+                Detail = done && id == "download-workshop-collection" && _installTask?.NewlySubscribedCount is { } count
+                    ? T($"Subscribed; added {count} mods.",
+                        $"已订阅，补充订阅 {count} 个模组。",
+                        $"已訂閱，補充訂閱 {count} 個模組。",
+                        $"購読済み。{count} 個の MOD を追加購読しました。")
+                    : done ? T("Done", "已完成", "已完成", "完了") : string.Empty
+            });
+        }
+        for (var i = 0; i < _installStepRows.Count; i++)
+        {
+            _installStepRows[i].HasPrevious = i > 0;
+            _installStepRows[i].ShowBottomConnector = i < _installStepRows.Count - 1;
+            _installStepRows[i].PreviousIsDone = i > 0 && _installStepRows[i - 1].IsDone;
+        }
+        Find<ItemsControl>("InstallStepsList").ItemsSource = _installStepRows.ToList();
+        if (_installTask is not null && !string.IsNullOrWhiteSpace(_installTask.CurrentStatus))
+        {
+            var displayStep = _installTask.CompletedSteps.Contains(_installTask.CurrentStep)
+                ? _installStepRows.FirstOrDefault(row => row.Id != "complete" && !_installTask.CompletedSteps.Contains(row.Id))?.Id
+                : _installTask.CurrentStep;
+            UpdateInstallStep(displayStep ?? _installTask.CurrentStep, _installTask.CurrentStatus);
+            Find<ProgressBar>("InstallProgressBar").IsVisible = _installTask.ArchiveExpectedBytes is > 0;
+            if (_installTask.ArchiveExpectedBytes is > 0)
+                Find<ProgressBar>("InstallProgressBar").Value = Math.Clamp(
+                    _installTask.ArchiveBytes * 100d / _installTask.ArchiveExpectedBytes.Value, 0, 100);
+        }
+        else if (_pendingApplyConfigOnly)
+        {
+            UpdateInstallStep("download-config", T("Downloading configuration files...", "正在下载配置文件……", "正在下載設定檔……", "設定ファイルをダウンロード中…"));
+        }
+    }
+
+    private void UpdateInstallStep(string step, string detail)
+    {
+        var currentIndex = _installStepRows.FindIndex(row => row.Id == step);
+        for (var i = 0; i < _installStepRows.Count; i++)
+        {
+            var row = _installStepRows[i];
+            row.IsCurrent = i == currentIndex;
+            if (_installTask?.CompletedSteps.Contains(row.Id) == true)
+            {
+                row.IsDone = true;
+                row.IsCurrent = false;
+                if (row.Id == step)
+                    row.Detail = detail;
+                else if (string.IsNullOrWhiteSpace(row.Detail))
+                    row.Detail = T("Done", "已完成", "已完成", "完了");
+            }
+            else if (i == currentIndex)
+            {
+                row.IsDone = false;
+                row.Detail = detail;
+            }
+            else
+            {
+                row.IsDone = false;
+                row.IsCurrent = false;
+            }
+            row.PreviousIsDone = i > 0 && _installStepRows[i - 1].IsDone;
+        }
+        var progressBar = Find<ProgressBar>("InstallProgressBar");
+        if (step == "download-local-archive" && _installTask?.ArchiveExpectedBytes is > 0)
+        {
+            progressBar.IsVisible = true;
+            progressBar.Value = Math.Clamp(_installTask.ArchiveBytes * 100d / _installTask.ArchiveExpectedBytes.Value, 0, 100);
+        }
+        else if (step is "extract-local-mods" or "download-local-overlays" or "steamcmd-workshop" or "download-config")
+        {
+            progressBar.IsVisible = false;
+        }
+        Find<ItemsControl>("InstallStepsList").ItemsSource = _installStepRows.ToList();
+        Find<TextBlock>("InstallFlowStatus").Text = detail;
     }
 
     private void OnOpenWorkshopClick(object? sender, RoutedEventArgs e)
@@ -667,7 +1013,8 @@ public partial class ModpackWindow : UserControl
         }
     }
 
-    private async Task InstallFromLinkAsync(bool useSteamCmd, bool skipModsDownload = false)
+    private async Task InstallFromLinkAsync(bool useSteamCmd, bool skipLocalModsDownload = false,
+        bool skipWorkshopDownload = false)
     {
         if (_selectedPack is null)
         {
@@ -694,12 +1041,17 @@ public partial class ModpackWindow : UserControl
         // Preserve a link the user explicitly changed as an additional source.
         var overrideLink = string.Equals(link, _workshopUrl, StringComparison.OrdinalIgnoreCase)
             ? null : link;
-        await InstallAsync(overrideLink, useSteamCmd, skipModsDownload);
+        await InstallAsync(overrideLink, useSteamCmd, skipLocalModsDownload, skipWorkshopDownload);
     }
 
     private async void OnApplyConfigClick(object? sender, RoutedEventArgs e)
     {
         Find<Button>("AdvancedOptionsButton").Flyout?.Hide();
+        if (_selectedPack is not null)
+        {
+            QueueInstall(false, skipLocalModsDownload: true, applyConfigOnly: true, resetTarget: false);
+            return;
+        }
         if (_currentInstance?.IsDamaged == true)
         {
             Find<TextBlock>("StatusText").Text = _currentInstance.LoadError;
@@ -787,7 +1139,8 @@ public partial class ModpackWindow : UserControl
         }
     }
 
-    private async Task InstallAsync(string? workshopLink, bool useSteamCmd, bool skipModsDownload = false)
+    private async Task InstallAsync(string? workshopLink, bool useSteamCmd, bool skipLocalModsDownload = false,
+        bool skipWorkshopDownload = false)
     {
         if (_busy || _selectedPack is null || _game is null || _packRoot is null)
         {
@@ -828,12 +1181,75 @@ public partial class ModpackWindow : UserControl
                 ));
             }
 
-            stagingRoot = Path.Combine(_packRoot, "runtime", StagingFolder(pack.Id));
+            stagingRoot = ModpackInstallTaskStore.GetStagingRoot(_packRoot, pack.Id, pack.Revision);
+            Directory.CreateDirectory(stagingRoot);
             var modsRoot = Path.Combine(stagingRoot, "Mods");
+            var recoveredTask = ModpackInstallTaskStore.Load(_packRoot, pack.Id, pack.Revision);
+            _installTask = recoveredTask ?? new ModpackInstallTask
+            {
+                PackId = pack.Id ?? "pack",
+                Revision = pack.Revision,
+                PackSource = pack.PackSource,
+                Target = _selectedInstallTarget ?? "new",
+                UseSteamCmd = useSteamCmd,
+                SkipModsDownload = skipLocalModsDownload,
+                SkipWorkshopDownload = skipWorkshopDownload
+            };
+            if (_installTask.Revision != pack.Revision || _installTask.Target != (_selectedInstallTarget ?? "new") ||
+                _installTask.UseSteamCmd != useSteamCmd || _installTask.SkipModsDownload != skipLocalModsDownload ||
+                _installTask.SkipWorkshopDownload != skipWorkshopDownload)
+            {
+                _installTask = new ModpackInstallTask
+                {
+                    PackId = pack.Id ?? "pack", Revision = pack.Revision, PackSource = pack.PackSource,
+                    Target = _selectedInstallTarget ?? "new", UseSteamCmd = useSteamCmd,
+                    SkipModsDownload = skipLocalModsDownload,
+                    SkipWorkshopDownload = skipWorkshopDownload
+                };
+            }
+            _installTask.PackId = pack.Id ?? _installTask.PackId;
+            _installTask.Revision = pack.Revision;
+            _installTask.PackSource = pack.PackSource;
+            _installTask.Target = _selectedInstallTarget ?? "new";
+            _installTask.UseSteamCmd = useSteamCmd;
+            _installTask.SkipModsDownload = skipLocalModsDownload;
+            _installTask.SkipWorkshopDownload = skipWorkshopDownload;
+            _installTask.CompletedSteps = _installTask.CompletedSteps
+                .Where(step => !(step == "download-workshop-collection" && !_installTask.CollectionIsCollection))
+                .ToArray();
+            ModpackInstallTaskStore.Save(_packRoot, _installTask);
+            InitializeInstallSteps(pack, useSteamCmd, skipLocalModsDownload,
+                workshopOnly: !skipWorkshopDownload && skipLocalModsDownload);
+            Find<Border>("InstallFlowPanel").IsVisible = true;
+            Find<Button>("ResumeTaskButton").IsVisible = false;
+            Find<Button>("DeleteTaskButton").IsVisible = false;
+            if (_installTask.CompletedSteps.Contains("download-local-archive") && !_installTask.CompletedSteps.Contains("extract-local-mods"))
+                Find<TextBlock>("InstallFlowStatus").Text = T(
+                    "Archive downloaded; extraction will continue.", "压缩包已下载；待继续解压。", "壓縮包已下載；待繼續解壓。", "アーカイブをダウンロード済み。展開を再開します。");
+            var collectionId = ModpackService.ParseWorkshopId(pack.WorkshopCollectionId) ??
+                ModpackService.ParseWorkshopId(pack.WorkshopUrl) ??
+                ModpackService.ParseWorkshopId(workshopLink);
+            if (_installTask.CollectionId == collectionId?.ToString() && _installTask.CollectionIsCollection &&
+                _installTask.CollectionItems.Length > 0)
+            {
+                _installTask.CompletedSteps = _installTask.CompletedSteps.Append("download-workshop-collection").Distinct().ToArray();
+                UpdateInstallStep("download-workshop-collection", $"{_installTask.CollectionItems.Length} items restored");
+            }
+            if (_installTask.Target != "new" && _installTargetInstance is null)
+                _installTargetInstance = InstanceStore.Discover(_packRoot)
+                    .FirstOrDefault(instance => instance.FolderName == _installTask.Target);
+            if (_installTask.Target != "new" && _installTargetInstance is null)
+                throw new IOException("Selected target instance no longer exists.");
+            if (_installTargetInstance is not null)
+            {
+                if (_installTargetInstance.IsOfficial || _installTargetInstance.IsDamaged ||
+                    _installTargetInstance.IsScratch || GameLaunchService.IsRunning() || InstanceStore.HasPendingMods)
+                    throw new IOException("The selected instance cannot be safely overwritten right now.");
+            }
             _archiveDownloadControl = new ArchiveDownloadControl();
             ShowResumeDownload();
-            ShowOssFallback(pack, skipModsDownload);
-            Find<TextBlock>("StatusText").Text = Localization.ModpackStatusInstalling(_language);
+            ShowOssFallback(pack, skipLocalModsDownload);
+        Find<TextBlock>("InstallFlowStatus").Text = Localization.ModpackStatusInstalling(_language);
             var result = await ModpackService.InstallAsync(
                 pack,
                 _game,
@@ -841,30 +1257,51 @@ public partial class ModpackWindow : UserControl
                 modsRoot,
                 workshopLink,
                 useSteamCmd,
-                skipModsDownload,
-                text =>
-                {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (!_closed)
-                        {
-                            Find<TextBlock>("StatusText").Text = text;
-                        }
-                    });
-                },
+                skipLocalModsDownload,
+                text => Dispatcher.UIThread.Post(() => { if (!_closed) Find<TextBlock>("InstallFlowStatus").Text = text; }),
                 cancellation.Token,
                 _language,
                 _archiveDownloadControl,
                 continueOnStageFailure: true,
-                initialSkippedStages: initialSkippedStages
+                initialSkippedStages: initialSkippedStages,
+                installTask: _installTask,
+                stepChanged: (step, text) => Dispatcher.UIThread.Post(() => UpdateInstallStep(step, text)),
+                skipWorkshopDownload: skipWorkshopDownload
             );
-            if (!_closed)
+            if (!_closed && _installTargetInstance is not null)
             {
-                TryClose(result);
+                var plan = PackUpdateService.Plan(_installTargetInstance, result);
+                var choices = await new UpdateChoicesWindow(plan, _language)
+                    .ShowDialog<UpdateChoices?>(OwnerWindow!);
+                if (choices is null) return;
+                _installTask!.Target = _installTargetInstance.FolderName;
+                ModpackInstallTaskStore.Save(_packRoot, _installTask);
+                if (GameLaunchService.IsRunning() || InstanceStore.HasPendingMods)
+                    throw new IOException("Game is running or unsaved changes exist.");
+                _committingUpdate = true;
+                await Task.Run(() => PackUpdateService.Apply(_packRoot, _installTargetInstance,
+                    result, choices.KeepLocal, choices.KeepOrder));
+                _committingUpdate = false;
+                _installTask!.CompletedSteps = _installTask.CompletedSteps.Append("commit").Append("complete").Distinct().ToArray();
+                _installTask.CurrentStep = "complete";
+                _installTask.CurrentStatus = T("Complete", "完成", "完成", "完了");
+                ModpackInstallTaskStore.Save(_packRoot, _installTask);
+                UpdateInstallStep("complete", _installTask.CurrentStatus);
+                _installTask.CompletedSteps = _installTask.CompletedSteps.Append("complete").Distinct().ToArray();
+                ModpackInstallTaskStore.Save(_packRoot, _installTask);
+                ConfigApplied = true;
+                TryClose();
             }
-            else
+            else if (!_closed)
             {
-                TryDeleteDirectory(stagingRoot);
+                _installTask!.CompletedSteps = _installTask.CompletedSteps.Append("commit").ToArray();
+                _installTask.CurrentStep = "complete";
+                _installTask.CurrentStatus = T("Complete", "完成", "完成", "完了");
+                ModpackInstallTaskStore.Save(_packRoot, _installTask);
+                UpdateInstallStep("complete", _installTask.CurrentStatus);
+                _installTask.CompletedSteps = _installTask.CompletedSteps.Append("complete").Distinct().ToArray();
+                ModpackInstallTaskStore.Save(_packRoot, _installTask);
+                TryClose(result);
             }
         }
         catch (OperationCanceledException)
@@ -878,19 +1315,30 @@ public partial class ModpackWindow : UserControl
                 }
                 else
                 {
-                    Find<TextBlock>("StatusText").Text =
+                    Find<TextBlock>("InstallFlowStatus").Text =
                         Localization.OperationCancelled(_language);
+                    if (_installTask is not null)
+                    {
+                        _installTask.CurrentStep = _installTask.ArchiveExpectedBytes is > 0 &&
+                            _installTask.ArchiveBytes == _installTask.ArchiveExpectedBytes.Value
+                                ? "extract-local-mods" : "download-local-archive";
+                        _installTask.CurrentStatus = T("Paused; progress saved.", "已暂停；进度已保存。", "已暫停；進度已保存。", "一時停止しました。進捗を保存しました。");
+                        ModpackInstallTaskStore.Save(_packRoot!, _installTask);
+                        UpdateInstallStep(_installTask.CurrentStep, _installTask.CurrentStatus);
+                        Find<Button>("ResumeTaskButton").IsVisible = true;
+                    }
                 }
             }
         }
         catch (Exception exception)
         {
             AppLog.Error("Install modpack", exception);
-            if (!_closed)
-            {
-                Find<TextBlock>("StatusText").Text =
-                    Localization.ModpackInstallFailed(_language, exception.Message);
-            }
+                if (!_closed)
+                {
+                    Find<TextBlock>("InstallFlowStatus").Text =
+                        Localization.ModpackInstallFailed(_language, exception.Message);
+                    UpdateInstallStep(_installTask?.CurrentStep ?? "read-list", exception.Message);
+                }
         }
         finally
         {
@@ -901,8 +1349,15 @@ public partial class ModpackWindow : UserControl
 
             _archiveDownloadControl?.Dispose();
             _archiveDownloadControl = null;
+        if (!_closed)
+        {
             HideOssFallback();
             HideResumeDownload();
+            Find<Button>("ResumeTaskButton").IsVisible = !retry && _installTask is not null &&
+                _installTask.CurrentStep != "complete";
+            Find<Button>("DeleteTaskButton").IsVisible = !retry && _installTask is not null &&
+                _installTask.CurrentStep != "complete";
+        }
             _busy = false;
             if (!_closed && !retry)
             {
@@ -912,7 +1367,7 @@ public partial class ModpackWindow : UserControl
 
         if (retry && !_closed)
         {
-            await InstallAsync(workshopLink, useSteamCmd, skipModsDownload);
+            await InstallAsync(workshopLink, useSteamCmd, skipLocalModsDownload, skipWorkshopDownload);
         }
     }
 
@@ -940,21 +1395,97 @@ public partial class ModpackWindow : UserControl
 
     private void OnResumeDownloadClick(object? sender, RoutedEventArgs e)
     {
-        if (_operationCancellation is null || _closed)
+        if (_closed)
         {
             return;
         }
 
+        if (_operationCancellation is null)
+        {
+            if (Find<ComboBox>("InstallTargetBox").SelectedItem is InstallTargetItem target)
+            {
+                _selectedInstallTarget = target.Id;
+                _installTargetInstance = target.Id == "new" ? null : InstanceStore.Discover(_packRoot!)
+                    .FirstOrDefault(instance => instance.FolderName == target.Id);
+                if (_installTask is not null) _installTask.Target = target.Id;
+            }
+            _ = ResumeSavedTaskAsync();
+            return;
+        }
+
         _resumeDownloadRequested = true;
+        Find<Button>("ResumeTaskButton").IsVisible = false;
+        Find<Button>("DeleteTaskButton").IsVisible = false;
+        if (_installTask is not null)
+        {
+            _installTask.CurrentStatus = T("Resuming from saved progress...", "正在从已保存进度继续……", "正在從已保存進度繼續……", "保存済みの進捗から再開しています…");
+            ModpackInstallTaskStore.Save(_packRoot!, _installTask);
+        }
         Find<Button>("ResumeDownloadButton").IsVisible = false;
-        Find<TextBlock>("StatusText").Text = OperationText.Choose(
+        var resumeStatus = OperationText.Choose(
             _language,
             "Reconnecting and resuming download...",
             "正在重新连接并从断点继续下载...",
             "正在重新連線並從斷點繼續下載...",
             "再接続して途中からダウンロードを再開しています..."
         );
+        Find<TextBlock>("InstallFlowStatus").Text = resumeStatus;
+        if (_installTask is not null)
+        {
+            _installTask.CurrentStatus = resumeStatus;
+            ModpackInstallTaskStore.Save(_packRoot!, _installTask);
+        }
         _operationCancellation.Cancel();
+    }
+
+    private async void OnResumeSavedTaskClick(object? sender, RoutedEventArgs e)
+    {
+        if (Find<ComboBox>("InstallTargetBox").SelectedItem is InstallTargetItem target)
+        {
+            _selectedInstallTarget = target.Id;
+            _installTargetInstance = target.Id == "new" ? null : InstanceStore.Discover(_packRoot!)
+                .FirstOrDefault(instance => instance.FolderName == target.Id);
+            if (_installTask is not null) _installTask.Target = target.Id;
+        }
+        await ResumeSavedTaskAsync();
+    }
+
+    private async void OnDeleteTaskClick(object? sender, RoutedEventArgs e)
+    {
+        if (_busy || _installTask is null || _selectedPack is null || _packRoot is null) return;
+
+        var task = _installTask;
+        var name = string.IsNullOrWhiteSpace(_selectedPack.Name) ? task.PackId : _selectedPack.Name;
+        var confirm = new ConfirmWindow(
+            Localization.DeleteModpackProgressConfirmMessage(_language, name),
+            Localization.DeleteButton(_language),
+            Localization.CancelButton(_language));
+        if (!await confirm.ShowDialog<bool>(OwnerWindow!)) return;
+        if (_busy || !ReferenceEquals(task, _installTask)) return;
+
+        SteamCmdClient.DeleteWorkshopProgress(_packRoot, task.WorkshopItems);
+        ModpackInstallTaskStore.Delete(_packRoot, task.PackId, task.Revision);
+        FileTransactions.TryDeleteDirectory(
+            ModpackInstallTaskStore.GetStagingRoot(_packRoot, task.PackId, task.Revision));
+        _installTask = null;
+        _installStepRows.Clear();
+        Find<ItemsControl>("InstallStepsList").ItemsSource = null;
+        Find<Border>("InstallFlowPanel").IsVisible = false;
+        Find<StackPanel>("InstallTargetPanel").IsVisible = false;
+        Find<Button>("ResumeTaskButton").IsVisible = false;
+        Find<Button>("DeleteTaskButton").IsVisible = false;
+        Find<ProgressBar>("InstallProgressBar").IsVisible = false;
+        Find<TextBlock>("InstallFlowStatus").Text = string.Empty;
+    }
+
+    private async Task ResumeSavedTaskAsync()
+    {
+        if (_busy || _selectedPack is null || _installTask is null) return;
+        var workshopLink = string.Equals(Find<TextBox>("LinkBox").Text?.Trim(), _workshopUrl, StringComparison.OrdinalIgnoreCase)
+            ? null : Find<TextBox>("LinkBox").Text?.Trim();
+        Find<StackPanel>("InstallTargetPanel").IsVisible = false;
+        await InstallAsync(workshopLink, _installTask.UseSteamCmd, _installTask.SkipModsDownload,
+            _installTask.SkipWorkshopDownload);
     }
 
     private void ShowOssFallback(ModpackDefinition pack, bool skipModsDownload)

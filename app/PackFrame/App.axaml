@@ -11,6 +11,9 @@
         <SolidColorBrush x:Key="MutedTextBrush" Color="#9AA7B8" />
         <SolidColorBrush x:Key="ItemHoverBrush" Color="#4D6378" />
         <SolidColorBrush x:Key="ItemSelectedBrush" Color="#5C6E82" />
+        <SolidColorBrush x:Key="ActionButtonBrush" Color="#4F5E70" />
+        <SolidColorBrush x:Key="ActionButtonHoverBrush" Color="#5A6C80" />
+        <SolidColorBrush x:Key="ActionButtonPressedBrush" Color="#66798F" />
         <ControlTheme x:Key="ModListItem" TargetType="ListBoxItem">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
@@ -48,7 +51,8 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}"
+                    <Border Name="PART_Border"
+                            Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}"
                             CornerRadius="0">
                         <ContentPresenter Content="{TemplateBinding Content}"
@@ -61,6 +65,15 @@
                     </Border>
                 </ControlTemplate>
             </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Border">
+                <Setter Property="Background" Value="{DynamicResource ItemHoverBrush}" />
+            </Style>
+            <Style Selector="^:pressed /template/ Border#PART_Border">
+                <Setter Property="Background" Value="{DynamicResource ItemSelectedBrush}" />
+            </Style>
+            <Style Selector="^:disabled /template/ Border#PART_Border">
+                <Setter Property="Opacity" Value="0.5" />
+            </Style>
         </ControlTheme>
         <!-- Search-field dropdown: slim arrow area so the text sits close to it. -->
         <ControlTheme x:Key="SearchFieldCombo" TargetType="ComboBox">
@@ -116,6 +129,76 @@
                     </Grid>
                 </ControlTemplate>
             </Setter>
+        </ControlTheme>
+        <!-- Instance switch dropdown: thicker arrow than the stock glyph. -->
+        <ControlTheme x:Key="InstanceCombo" TargetType="ComboBox">
+            <Setter Property="Background" Value="{DynamicResource SecondaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid>
+                        <Border Background="{TemplateBinding Background}">
+                            <Panel>
+                                <Path Name="PART_Arrow"
+                                      Width="14" Height="8"
+                                      Stretch="Fill"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="Center"
+                                      Margin="0,0,8,0"
+                                      Data="M 0,0 L 7,7 L 14,0"
+                                      Stroke="{TemplateBinding Foreground}"
+                                      StrokeThickness="2.5"
+                                      StrokeLineCap="Round"
+                                      StrokeJoin="Round"
+                                      RenderTransformOrigin="50%,50%">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="0" />
+                                    </Path.RenderTransform>
+                                </Path>
+                                <ContentPresenter Name="PART_ContentPresenter"
+                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}"
+                                                  Margin="8,3,30,3"
+                                                  VerticalAlignment="Center" />
+                            </Panel>
+                        </Border>
+                        <ToggleButton Name="PART_ToggleButton"
+                                      Focusable="False"
+                                      ClickMode="Press"
+                                      Background="Transparent"
+                                      BorderThickness="0"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch"
+                                      IsChecked="{Binding IsDropDownOpen, Mode=TwoWay,
+                                                          RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate>
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <Popup Name="PART_Popup"
+                               IsOpen="{TemplateBinding IsDropDownOpen}"
+                               Placement="Bottom">
+                            <Border Background="{DynamicResource AppBackgroundBrush}"
+                                    BorderBrush="{DynamicResource SecondaryBrush}"
+                                    BorderThickness="1"
+                                    MinWidth="160">
+                                <ScrollViewer MaxHeight="360">
+                                    <ItemsPresenter Name="PART_ItemsPresenter" />
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:dropdownopen /template/ Path#PART_Arrow">
+                <Setter Property="RenderTransform" Value="rotate(180deg)" />
+            </Style>
         </ControlTheme>
     </Application.Resources>
     <Application.Styles>
@@ -264,6 +347,48 @@
         <Style Selector="ListBoxItem:pointerover">
             <Setter Property="Background" Value="{DynamicResource ItemHoverBrush}" />
         </Style>
+        <!-- Borderless clear button inside the search field. -->
+        <Style Selector="Button.searchclear">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Border"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="0">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          TextElement.Foreground="{TemplateBinding Foreground}"
+                                          TextElement.FontSize="{TemplateBinding FontSize}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Border">
+                <Setter Property="Background" Value="{DynamicResource ItemHoverBrush}" />
+            </Style>
+            <Style Selector="^:pressed /template/ Border#PART_Border">
+                <Setter Property="Background" Value="{DynamicResource ItemSelectedBrush}" />
+            </Style>
+        </Style>
+        <!-- Top action row buttons sit a shade lighter than the default action color. -->
+        <Style Selector="Button.lighter">
+            <Setter Property="Background" Value="{DynamicResource ActionButtonBrush}" />
+        </Style>
+        <Style Selector="Button.lighter /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource ActionButtonBrush}" />
+        </Style>
+        <Style Selector="Button.lighter:pointerover /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource ActionButtonHoverBrush}" />
+        </Style>
+        <Style Selector="Button.lighter:pressed /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource ActionButtonPressedBrush}" />
+        </Style>
         <!-- Mod rows show a 25px thumbnail that must touch the row edges. -->
         <Style Selector="ListBox.modpane ListBoxItem">
             <Setter Property="Padding" Value="6,0" />
@@ -303,6 +428,7 @@
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
             <Setter Property="RenderTransform" Value="rotate(180deg)" />
         </Style>
+
         <Style Selector="ComboBox /template/ Border#PopupBorder">
             <Setter Property="Background" Value="{DynamicResource AppBackgroundBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SecondaryBrush}" />
