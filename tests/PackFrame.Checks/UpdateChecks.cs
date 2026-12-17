@@ -35,11 +35,15 @@ internal static class UpdateChecks
         File.WriteAllText(Path.Combine(instance.DirectoryPath, "Mods", "Extra", "keep.txt"), "EXTRA");
         File.WriteAllText(Path.Combine(instance.ConfigDirectoryPath, "Mod_Test.xml"), "<value>user</value>");
         var update = Download(2, "two");
+        File.WriteAllText(Path.Combine(update.ConfigSourcePath!, "Mod_Added.xml"), "<new/>");
+        update = update with { ConfigFiles = new[] { "Mod_Test.xml", "Mod_Added.xml" } };
         var plan = PackUpdateService.Plan(instance, update);
-        Require(plan.Conflicts.Contains("Config/Mod_Test.xml"), "update detects both-author-and-user config conflict");
-        PackUpdateService.Apply(packRoot, instance, update, new HashSet<string> { "Config/Mod_Test.xml" }, false);
+        Require(!plan.Conflicts.Contains("Config/Mod_Test.xml"), "existing config files are not offered as conflicts");
+        PackUpdateService.Apply(packRoot, instance, update, new HashSet<string>(), false);
         Require(instance.Metadata!.InstalledRevision == 2 && instance.Metadata.Name == "My name" &&
-            File.ReadAllText(Path.Combine(instance.ConfigDirectoryPath, "Mod_Test.xml")).Contains("user"), "update commits revision and preserves chosen local config/name");
+            File.ReadAllText(Path.Combine(instance.ConfigDirectoryPath, "Mod_Test.xml")).Contains("user") &&
+            File.Exists(Path.Combine(instance.ConfigDirectoryPath, "Mod_Added.xml")),
+            "update commits revision, keeps existing config, adds new config and preserves name");
         Require(File.ReadAllText(Path.Combine(instance.DirectoryPath, "Saves", "save.rws")) == "SAVE" &&
             File.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Extra", "keep.txt")), "update preserves saves and extra mods");
         Require(File.ReadAllText(Path.Combine(instance.DirectoryPath, "Mods", "Managed", "version.txt")) == "two", "managed mod directory replaced");
@@ -63,11 +67,13 @@ internal static class UpdateChecks
         File.Delete(Path.Combine(removed.ConfigSourcePath!, "Mod_Test.xml"));
         Directory.Delete(Path.Combine(removed.ModsSourcePath!, "Managed"), true);
         PackUpdateService.Apply(packRoot, instance, removed, new HashSet<string>(), false);
-        Require(!File.Exists(conflictDirectory) && !Directory.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Managed")) &&
-            Directory.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Extra")), "author deletions remove only owned content");
+        Require(File.Exists(conflictDirectory) && File.ReadAllText(conflictDirectory).Contains("one") &&
+            !Directory.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Managed")) &&
+            Directory.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Extra")),
+            "author deletions remove owned mod folders and keep existing config files");
         PackUpdateService.Restore(instance);
         Require(File.Exists(conflictDirectory) && Directory.Exists(Path.Combine(instance.DirectoryPath, "Mods", "Managed")),
-            "restore recovers author-deleted files and directories");
+            "restore recovers author-deleted mod directories and preserves config");
         if (OperatingSystem.IsWindows())
         {
             var failing = Download(6, "six");

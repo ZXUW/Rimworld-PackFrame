@@ -211,6 +211,8 @@ public partial class ModpackWindow : UserControl
         Find<Button>("CancelOperationButton").Content =
             Localization.CancelButton(_language);
         Find<Button>("CancelOperationButton").IsVisible = false;
+        Find<Button>("CancelUpdateButton").Content = Localization.CancelButton(_language);
+        Find<Button>("CancelUpdateButton").IsVisible = false;
         Find<TextBlock>("InstallTargetLabel").Text = T(
             "Install target", "安装目标", "安裝目標", "インストール先");
         Find<Button>("StartInstallButton").Content = T(
@@ -607,6 +609,7 @@ public partial class ModpackWindow : UserControl
         Find<Button>("InstallButton").IsEnabled = false;
         Find<Button>("SteamCmdButton").IsEnabled = false;
         Find<TextBlock>("StatusText").Text = status;
+        ResetUpdateFlow();
         SetCover(null);
     }
 
@@ -623,7 +626,9 @@ public partial class ModpackWindow : UserControl
         Find<Button>("RepoMenuButton").IsEnabled = ready;
         Find<ListBox>("PackList").IsEnabled = ready;
         Find<Button>("CancelOperationButton").IsVisible =
-            _operationCancellation is not null;
+            _operationCancellation is not null && !_updateRunning;
+        Find<Button>("CancelUpdateButton").IsVisible =
+            _operationCancellation is not null && _updateRunning;
         Find<Button>("CloseButton").IsEnabled = true;
         Find<Button>("InstallButton").IsEnabled = ready && _canInstall;
         Find<Button>("SteamCmdButton").IsEnabled = ready && _canInstall;
@@ -1273,7 +1278,21 @@ public partial class ModpackWindow : UserControl
                 var plan = PackUpdateService.Plan(_installTargetInstance, result);
                 var choices = await new UpdateChoicesWindow(plan, _language)
                     .ShowDialog<UpdateChoices?>(OwnerWindow!);
-                if (choices is null) return;
+                if (choices is null)
+                {
+                    ModpackInstallTaskStore.Delete(_packRoot, _installTask.PackId, _installTask.Revision);
+                    FileTransactions.TryDeleteDirectory(
+                        ModpackInstallTaskStore.GetStagingRoot(_packRoot, _installTask.PackId, _installTask.Revision));
+                    _installTask = null;
+                    _installStepRows.Clear();
+                    Find<ItemsControl>("InstallStepsList").ItemsSource = null;
+                    Find<Border>("InstallFlowPanel").IsVisible = false;
+                    Find<Button>("ResumeTaskButton").IsVisible = false;
+                    Find<Button>("DeleteTaskButton").IsVisible = false;
+                    Find<ProgressBar>("InstallProgressBar").IsVisible = false;
+                    Find<TextBlock>("InstallFlowStatus").Text = string.Empty;
+                    return;
+                }
                 _installTask!.Target = _installTargetInstance.FolderName;
                 ModpackInstallTaskStore.Save(_packRoot, _installTask);
                 if (GameLaunchService.IsRunning() || InstanceStore.HasPendingMods)

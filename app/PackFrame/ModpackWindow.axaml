@@ -280,6 +280,61 @@
                             <Button x:Name="BindPackButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnBindPackClick" />
                             <Button x:Name="RestoreUpdateButton" Theme="{StaticResource FlatButton}" Margin="0,4,8,0" Click="OnRestoreUpdateClick" />
                         </WrapPanel>
+                        <TextBlock x:Name="UpdateStatusText"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="False" />
+                        <Border x:Name="UpdateFlowPanel" BorderBrush="{DynamicResource SecondaryBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="10" IsVisible="False">
+                            <StackPanel Spacing="6">
+                                <ItemsControl x:Name="UpdateStepsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="local:ModpackInstallStepRow">
+                                            <Grid ColumnDefinitions="29,*,Auto" MinHeight="36">
+                                                <Grid Grid.Column="0" Width="29" ClipToBounds="True">
+                                                    <Border Width="1" HorizontalAlignment="Center"
+                                                            VerticalAlignment="Top" Height="9"
+                                                            Background="{Binding ConnectorBrush}"
+                                                            IsVisible="{Binding ShowConnector}" />
+                                                    <Border Width="1" HorizontalAlignment="Center"
+                                                            VerticalAlignment="Top" Margin="0,27,0,0" Height="9"
+                                                            Background="{Binding BottomConnectorBrush}"
+                                                            IsVisible="{Binding ShowBottomConnector}" />
+                                                    <Border Width="19" Height="19" CornerRadius="10"
+                                                            BorderThickness="2" BorderBrush="{Binding NodeBorderBrush}"
+                                                            Background="{Binding NodeBrush}"
+                                                            VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                                    <Path Width="10" Height="7" Stretch="Fill"
+                                                          Data="M 0,3.5 L 3,6.5 L 10,0.5"
+                                                          Stroke="#FFFFFF" StrokeThickness="1.5"
+                                                          StrokeLineCap="Round" StrokeJoin="Round"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          IsVisible="{Binding IsDone}" />
+                                                </Grid>
+                                                <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                           FontWeight="{Binding TitleWeight}"
+                                                           VerticalAlignment="Center"
+                                                           Margin="4,0,8,0"
+                                                           Foreground="{Binding TitleBrush}" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Detail}"
+                                                           FontSize="11" TextWrapping="Wrap"
+                                                           TextAlignment="Right" VerticalAlignment="Center"
+                                                           MaxWidth="520"
+                                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                                           IsVisible="{Binding HasDetail}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Height="5" IsVisible="False" />
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock x:Name="UpdateFlowStatus" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <Button x:Name="CancelUpdateButton" Grid.Column="1" Classes="footerlink"
+                                            FontSize="10" Padding="4,2" Margin="8,0,0,0"
+                                            IsVisible="False" Click="OnCancelUpdateClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                         <Border BorderBrush="{DynamicResource SecondaryBrush}"
                                 BorderThickness="0,1,0,0"
                                 Padding="0,10,0,0">

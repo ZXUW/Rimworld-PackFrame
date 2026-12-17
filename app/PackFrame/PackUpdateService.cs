@@ -61,17 +61,7 @@ internal static class PackUpdateService
     {
         ValidateIdentity(instance, result);
         var metadata = instance.Metadata!;
-        var incoming = ConfigHashes(result.ConfigSourcePath);
         var conflicts = new List<string>();
-        foreach (var key in incoming.Keys.Union(metadata.ManagedFiles.Keys, StringComparer.OrdinalIgnoreCase))
-        {
-            ValidateManagedKey(key);
-            if (key.Equals("Config/ModsConfig.xml", StringComparison.OrdinalIgnoreCase)) continue;
-            var current = HashIfExists(SafePath(instance.DirectoryPath, key));
-            metadata.ManagedFiles.TryGetValue(key, out var baseline);
-            incoming.TryGetValue(key, out var next);
-            if (current != baseline && current != next && next != baseline) conflicts.Add(key);
-        }
         foreach (var folder in ModFolders(result.ModsSourcePath))
         {
             ValidateManagedKey(folder);
@@ -120,16 +110,15 @@ internal static class PackUpdateService
                 replacements[folder] = nextMods.Contains(folder, StringComparer.OrdinalIgnoreCase)
                     ? SafePath(result.ModsSourcePath!, folder[5..]) : null;
             }
-            foreach (var key in metadata.ManagedFiles.Keys.Union(nextFiles.Keys, StringComparer.OrdinalIgnoreCase))
+            // Config files other than ModsConfig.xml are additive: existing local files
+            // are never replaced (or deleted); only newly added files are written.
+            foreach (var key in nextFiles.Keys)
             {
                 if (key.Equals("Config/ModsConfig.xml", StringComparison.OrdinalIgnoreCase)) continue;
                 if (keepLocal.Contains(key)) continue;
-                var current = HashIfExists(SafePath(instance.DirectoryPath, key));
-                metadata.ManagedFiles.TryGetValue(key, out var baseline);
-                nextFiles.TryGetValue(key, out var next);
-                // Preserve local-only edits when the author has not changed the file.
-                if (current != baseline && baseline == next) continue;
-                replacements[key] = next is null ? null : SafePath(result.ConfigSourcePath!, key[7..]);
+                var localPath = SafePath(instance.DirectoryPath, key);
+                if (File.Exists(localPath) || Directory.Exists(localPath)) continue;
+                replacements[key] = SafePath(result.ConfigSourcePath!, key[7..]);
             }
             var order = NextOrder(instance, result);
             if (!keepOrder)

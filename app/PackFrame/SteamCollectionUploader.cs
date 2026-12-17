@@ -159,7 +159,16 @@ internal sealed partial class SteamCollectionClient
             library,
             "SteamAPI_RunCallbacks"
         );
-        var getUtils = GetDelegate<SteamUtils>(library, "SteamAPI_SteamUtils_v010");
+        var utilsExport = NativeLibrary.TryGetExport(library, "SteamAPI_SteamUtils_v011", out var utilsV011)
+            ? utilsV011
+            : NativeLibrary.TryGetExport(library, "SteamAPI_SteamUtils_v010", out var utilsV010)
+                ? utilsV010
+                : IntPtr.Zero;
+        if (utilsExport == IntPtr.Zero)
+        {
+            throw new EntryPointNotFoundException("SteamAPI_SteamUtils export was not found.");
+        }
+        var getUtils = Marshal.GetDelegateForFunctionPointer<SteamUtils>(utilsExport);
         var createItem = GetDelegate<CreateItem>(
             library,
             "SteamAPI_ISteamUGC_CreateItem"

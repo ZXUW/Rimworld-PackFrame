@@ -193,6 +193,7 @@ public partial class ModpackWindow
     {
         _selectedPack = pack;
         ShowPack(pack, item);
+        ResetUpdateFlow();
         _installTask = null;
         _installTargetInstance = null;
         Find<Border>("InstallFlowPanel").IsVisible = false;
